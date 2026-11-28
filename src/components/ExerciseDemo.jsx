@@ -103,7 +103,7 @@ export function ExerciseDetailModal({ exercise, onClose, footer }) {
         )}
         {ex.instructions?.length > 0 && (
           <details open={!ex.description} style={{ background: 'var(--fill)', borderRadius: 12, padding: '10px 12px' }}>
-            <summary style={{ fontSize: 12, fontWeight: 600, color: 'var(--label2)', cursor: 'pointer' }}>Instructions détaillées (anglais)</summary>
+            <summary style={{ fontSize: 12, fontWeight: 600, color: 'var(--label2)', cursor: 'pointer' }}>Instructions détaillées{/[àâçéèêîôûù]|\b(tu|ton|ta|tes|les)\b/i.test(ex.instructions.join(' ')) ? '' : ' (anglais)'}</summary>
             <ol style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--label2)', lineHeight: 1.5 }}>
               {ex.instructions.map((s, i) => <li key={i} style={{ marginBottom: 4 }}>{s}</li>)}
             </ol>
