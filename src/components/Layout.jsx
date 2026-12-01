@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
+import LiveSessionBar from './LiveSessionBar'
 import { LogOut, ChevronLeft, Home, UsersRound, Dumbbell, LineChart, Settings, ClipboardList, LibraryBig, MessagesSquare, MessageCircleHeart, CircleUserRound } from 'lucide-react'
 
 let lastPath = null
@@ -80,6 +81,8 @@ export function PageLayout({ children, title, subtitle, back, action, fill = fal
           : { flex: 1, overflowY: 'auto', overflowX: 'hidden', paddingBottom: navItems ? 'calc(72px + var(--sab))' : 'var(--sab)' }}>
         {children}
       </main>
+
+      {isClient && <LiveSessionBar />}
 
       {/* Barre d'onglets translucide façon iOS */}
       {navItems && (

@@ -8,6 +8,7 @@ import { IosList } from '../../components/IosList'
 import ActivityRings from '../../components/ActivityRings'
 import { localDateStr, estimateTargets } from '../../lib/nutrition'
 import { loadClientProgram } from '../../lib/assignments'
+import { phaseAt } from '../../lib/periodization'
 
 export default function ClientHome() {
   const { profile } = useAuth()
@@ -30,7 +31,7 @@ export default function ClientHome() {
   }
 
   async function loadNextSession() {
-    const prog = await loadClientProgram(profile.id, 'id, name, type, program_sessions(id, name, program_exercises(id))')
+    const prog = await loadClientProgram(profile.id, 'id, name, type, program_blocks(id, name, order_index, duration_weeks, week_labels), program_sessions(id, name, block_id, order_index, program_exercises(id))')
     if (!prog) return
     const sessions = prog.program_sessions || []
     const { data: done } = await supabase.from('session_completions')
@@ -49,8 +50,19 @@ export default function ClientHome() {
       setNextSession({ ...s, programName: prog.name, when })
       return
     }
-    const next = sessions.find(s => !doneIds.has(s.id)) || sessions[0]
-    if (next) setNextSession({ ...next, programName: prog.name })
+    // Sinon : séances du bloc en cours, dans l'ordre, pas encore faites cette semaine
+    const blocks = prog.program_blocks || []
+    const bOrder = Object.fromEntries(blocks.map(b => [b.id, b.order_index]))
+    const ordered = [...sessions].sort((a, b) => (bOrder[a.block_id] ?? 0) - (bOrder[b.block_id] ?? 0) || (a.order_index ?? 0) - (b.order_index ?? 0))
+    const ph = blocks.length ? phaseAt(blocks, prog._start) : null
+    let pool = ordered, doneSet = doneIds
+    if (ph?.block) {
+      pool = ordered.filter(s => s.block_id === ph.blockId)
+      const weekStart = new Date(String(prog._start).slice(0, 10) + 'T00:00'); weekStart.setDate(weekStart.getDate() + (ph.globalWeek - 1) * 7)
+      doneSet = new Set((done || []).filter(d => d.created_at && new Date(d.created_at) >= weekStart).map(d => d.program_session_id))
+    } else if (ph?.before) pool = ordered.filter(s => s.block_id === blocks.sort((a, b) => a.order_index - b.order_index)[0]?.id)
+    const next = pool.find(s => !doneSet.has(s.id)) || pool[0] || ordered[0]
+    if (next) setNextSession({ ...next, programName: prog.name, when: ph?.block ? `Semaine ${ph.week}/${ph.weeks}` : '' })
   }
 
   async function loadCompletions() {

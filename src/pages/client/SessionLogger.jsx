@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useLocation } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../lib/hooks'
 import { PageLayout, Card } from '../../components/Layout'
@@ -12,6 +12,15 @@ import { MEASURES, BLOCK_TYPES, measureOf, formatTarget, setHint, fillFromHints,
 import { phaseAt, applyWeek } from '../../lib/periodization'
 import { buildMaxes, maxFor, percentToKg } from '../../lib/strength'
 import { cacheGet, cacheSet, isNetworkError, isOffline, queueSession, updateQueued } from '../../lib/offline'
+import { useLive, getDraft, saveDraft, clearDraft, startRest, stopRest, addRest, fmtClock } from '../../lib/liveSession'
+import { exerciseKey } from '../../lib/strength'
+
+// « 8 × 100 kg · 8 × 100 kg · 6 × 105 kg » (4 séries max)
+function lastSummary(sets, ex) {
+  const u = measureOf(ex).unit || ''
+  const parts = sets.slice(0, 4).map(st => [st.reps !== '' && st.reps != null ? st.reps + u : '', st.load ? String(st.load).replace('.', ',') + ' kg' : ''].filter(Boolean).join(' × '))
+  return parts.join(' · ') + (sets.length > 4 ? ' …' : '')
+}
 
 const inputStyle = {
   WebkitTextFillColor: 'var(--label)',
@@ -24,6 +33,7 @@ export default function SessionLogger() {
   const { sessionId } = useParams()
   const { profile } = useAuth()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
 
   const [sess, setSess] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -32,8 +42,10 @@ export default function SessionLogger() {
   const [showQuitConfirm, setShowQuitConfirm] = useState(false)
   const [logs, setLogs] = useState({})
   const [sessionNotes, setSessionNotes] = useState('')
-  const [activeTimer, setActiveTimer] = useState(null)
-  const [timerSeconds, setTimerSeconds] = useState(0)
+  const live = useLive(profile?.id)
+  const restHere = live.rest && live.rest.sessionId === sessionId && live.left > 0 ? live.rest : null
+  const [resumed, setResumed] = useState(false)
+  const [lastInfo, setLastInfo] = useState({})
   const [hasHistory, setHasHistory] = useState(false)
   const [showRPEModal, setShowRPEModal] = useState(false)
   const [focus, setFocus] = useState(false)
@@ -49,19 +61,20 @@ export default function SessionLogger() {
   const [savedOffline, setSavedOffline] = useState(false)
   const [weekInfo, setWeekInfo] = useState(null)
   const [maxes, setMaxes] = useState({})
-  const [startedAt] = useState(() => Date.now())
+  const [startedAt, setStartedAt] = useState(() => Date.now())
   const [duration, setDuration] = useState('')
   const [throws, setThrows] = useState('')
   const [gps, setGps] = useState({ distance_m: '', hsr_m: '', vmax_kmh: '' })
 
   useEffect(() => { if (profile?.id) loadSession() }, [sessionId, profile?.id])
 
+  // Séance commencée : gardée sur le téléphone à chaque saisie, pour la reprendre plus tard
   useEffect(() => {
-    if (activeTimer === null) return
-    if (timerSeconds <= 0) { setActiveTimer(null); return }
-    const t = setTimeout(() => setTimerSeconds(s => s - 1), 1000)
-    return () => clearTimeout(t)
-  }, [activeTimer, timerSeconds])
+    if (!sess || !profile?.id || showRPEModal) return
+    const touched = Object.values(logs).some(l => l?.sets?.some(st => st._done || String(st.reps ?? '') !== '' || String(st.load ?? '') !== '' || String(st.rpe ?? '') !== '')) || sessionNotes || throws
+    if (!touched) return
+    saveDraft(profile.id, { sessionId, sessionName: sess.name, url: pathname, logs, sessionNotes, throws, gps, startedAt })
+  }, [logs, sessionNotes, throws, gps, sess, profile?.id, showRPEModal])
 
   async function loadSession() {
     let { data, error: sessErr } = isOffline() ? { data: null, error: new Error('offline') } : await supabase
@@ -117,6 +130,18 @@ export default function SessionLogger() {
         }
         if (ex.order_index === 0) setOpenExercises({ [ex.id]: true })
       }
+      // Brouillon d'une séance commencée : on reprend là où le joueur s'était arrêté
+      const draft = getDraft(profile.id)
+      if (draft?.sessionId === sessionId && draft.logs) {
+        for (const [exId, l] of Object.entries(draft.logs)) {
+          if (!initial[exId]) continue
+          const base = initial[exId].sets
+          initial[exId] = { ...l, sets: (l.sets || []).map((st, i) => ({ ...st, _prev: st._prev || base[i]?._prev || base[base.length - 1]?._prev })) }
+        }
+        setSessionNotes(draft.sessionNotes || ''); setThrows(draft.throws || ''); if (draft.gps) setGps(draft.gps)
+        if (draft.startedAt) setStartedAt(draft.startedAt)
+        setResumed(true)
+      }
       setLogs(initial)
       // Fetch historical max per exercise for PR detection
       if (isOffline()) setMaxes(cacheGet('maxes:' + profile.id) || {})
@@ -128,8 +153,9 @@ export default function SessionLogger() {
         const pastIds = (pastComps || []).map(s => s.id)
         if (pastIds.length > 0) {
           const { data: pastLogs } = await supabase
-            .from('exercise_logs').select('exercise_name, set_data, exercise:program_exercises(name)')
+            .from('exercise_logs').select('exercise_name, library_exercise_id, set_data, exercise:program_exercises(name, exercise_id), completion:session_completions(created_at)')
             .in('completion_id', pastIds)
+          applyHistory(data.program_exercises, pastLogs || [])
           const mx = buildMaxes(tests, pastLogs)
           setMaxes(mx); cacheSet('maxes:' + profile.id, mx)
           const maxMap = {}
@@ -148,6 +174,40 @@ export default function SessionLogger() {
       }
     }
     setLoading(false)
+  }
+
+  // Dernières charges du joueur sur chaque exercice (même nom, sinon même exercice de la bibliothèque) :
+  // affichées en gris dans les cases et résumées sous le nom de l'exercice
+  function applyHistory(exs, pastLogs) {
+    const filled = l => (l.set_data || []).filter(st => String(st.reps ?? '') !== '' || String(st.load ?? '') !== '')
+    const sorted = pastLogs.filter(l => filled(l).length).sort((a, b) => new Date(b.completion?.created_at || 0) - new Date(a.completion?.created_at || 0))
+    const byName = {}, byLib = {}
+    for (const l of sorted) {
+      const k = exerciseKey(l.exercise?.name || l.exercise_name)
+      if (k && !byName[k]) byName[k] = l
+      const lib = l.library_exercise_id || l.exercise?.exercise_id
+      if (lib && !byLib[lib]) byLib[lib] = l
+    }
+    const info = {}
+    for (const ex of exs) {
+      const k = exerciseKey(ex.name)
+      // même nom, sinon même exercice de la bibliothèque, sinon variante (« back squat pause » ↔ « back squat »)
+      const l = byName[k] || (ex.exercise_id && byLib[ex.exercise_id])
+        || sorted.find(x => { const m = exerciseKey(x.exercise?.name || x.exercise_name); return m.length > 4 && k.length > 4 && (k.startsWith(m) || m.startsWith(k)) })
+      if (l) info[ex.id] = { sets: filled(l), at: l.completion?.created_at }
+    }
+    setLastInfo(info)
+    setLogs(cur => {
+      const out = { ...cur }
+      for (const [exId, { sets }] of Object.entries(info)) {
+        if (!out[exId]) continue
+        out[exId] = { ...out[exId], sets: out[exId].sets.map((st, i) => {
+          const p = sets[i] || sets[sets.length - 1]
+          return { ...st, _prev: { reps: p.reps || '', load: p.load || '', rpe: p.rpe || '' } }
+        }) }
+      }
+      return out
+    })
   }
 
   function updateSet(exId, setIdx, field, value) {
@@ -170,9 +230,12 @@ export default function SessionLogger() {
   function updateExNotes(exId, val) {
     setLogs(l => ({ ...l, [exId]: { ...l[exId], notes: val } }))
   }
-  function startTimer(seconds) {
-    setActiveTimer(Date.now())
-    setTimerSeconds(seconds)
+  function startTimer(seconds, exName) {
+    startRest(profile?.id, seconds, { exName, sessionId, url: pathname, sessionName: sess?.name })
+  }
+  function quitSession() {
+    clearDraft(profile?.id); stopRest(profile?.id)
+    navigate('/client/program', { replace: true })
   }
 
   async function handleComplete() {
@@ -217,6 +280,7 @@ export default function SessionLogger() {
       }
     }
     if (newPRs.length > 0) setSessionPRs(newPRs)
+    clearDraft(profile.id); stopRest(profile.id)
     setFocus(false)
     celebrate({ big: newPRs.length > 0 })
     setCompletionId(comp?.id || null)
@@ -284,7 +348,13 @@ export default function SessionLogger() {
           </Card>
         )}
 
-        {activeTimer !== null && timerSeconds > 0 && (
+        {resumed && (
+          <div data-testid="resumed-banner" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 14, background: 'rgba(52,199,89,0.14)', color: 'var(--green-text)', fontSize: 14, fontWeight: 600 }}>
+            ↩️ Séance reprise là où tu t'étais arrêté
+          </div>
+        )}
+
+        {restHere && (
           <div className="sticky top-0 z-10 bg-brand-600/90 backdrop-blur-sm rounded-2xl p-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Clock size={16} className="text-label" />
@@ -292,9 +362,10 @@ export default function SessionLogger() {
             </div>
             <div className="flex items-center gap-3">
               <span className="text-label text-xl font-bold tabular-nums">
-                {Math.floor(timerSeconds / 60)}:{String(timerSeconds % 60).padStart(2, '0')}
+                <span data-testid="rest-clock">{fmtClock(live.left)}</span>
               </span>
-              <button onClick={() => { setActiveTimer(null); setTimerSeconds(0) }} className="text-white/70 text-xs underline">Stop</button>
+              <button onClick={() => addRest(profile?.id, 15)} className="text-white/80 text-xs underline">+15 s</button>
+              <button onClick={() => stopRest(profile?.id)} className="text-white/70 text-xs underline">Stop</button>
             </div>
           </div>
         )}
@@ -328,6 +399,7 @@ export default function SessionLogger() {
                     </p>
                     {kg && <p data-testid="kg-target" style={{ margin: '3px 0 0', fontSize: 13, fontWeight: 700, color: 'var(--accent-text)' }}>≈ {kg} <span style={{ fontWeight: 500, color: 'var(--label2)', fontSize: 11 }}>(1RM {mx.value} kg · {mx.source})</span></p>}
                     {ex.week_note && <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--orange-text)' }}>{ex.week_note}</p>}
+                    {lastInfo[ex.id] && <p data-testid="last-time" style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--label2)' }}>🕘 Dernière fois{lastInfo[ex.id].at ? ' (' + new Date(lastInfo[ex.id].at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ')' : ''} : {lastSummary(lastInfo[ex.id].sets, ex)}</p>}
                   </div>
                   {isOpen ? <ChevronUp size={16} className="text-gray-500 flex-shrink-0" /> : <ChevronDown size={16} className="text-gray-500 flex-shrink-0" />}
                 </div>
@@ -340,7 +412,7 @@ export default function SessionLogger() {
                       </span>
                     )}
                     {(ex.rest_seconds > 0 || ex.rest_text) && (
-                      <button onClick={e => { e.stopPropagation(); if (ex.rest_seconds > 0) startTimer(ex.rest_seconds) }}
+                      <button onClick={e => { e.stopPropagation(); if (ex.rest_seconds > 0) startTimer(ex.rest_seconds, ex.name) }}
                         className="flex items-center gap-1 text-gray-500 text-xs px-2.5 py-1 rounded-full border border-contrast/10">
                         <Clock size={11} />Récup {restLabel(ex)}
                       </button>
@@ -377,7 +449,7 @@ export default function SessionLogger() {
                           className="hint-input min-w-0 w-full bg-dark-700 border border-contrast/10 rounded-lg px-1 py-2 text-label text-sm text-center focus:outline-none focus:border-brand-500"
                         />
                       ))}
-                      <button onClick={() => { haptic(12); completeSet(ex.id, si); if (ex.rest_seconds > 0) startTimer(ex.rest_seconds) }} aria-label={'Valider la série ' + (si + 1)}
+                      <button onClick={() => { haptic(12); completeSet(ex.id, si); if (ex.rest_seconds > 0) startTimer(ex.rest_seconds, ex.name) }} aria-label={'Valider la série ' + (si + 1)}
                         className={`h-8 rounded-md flex items-center justify-center transition-colors ${set._done ? 'bg-green-500/20 text-green-400' : 'bg-dark-700 text-gray-500'}`}>
                         <CheckCircle size={15} />
                       </button>
@@ -508,7 +580,7 @@ export default function SessionLogger() {
         </div>
       )}
 
-{focus && <FocusMode exercises={exercises} logs={logs} onUpdateSet={updateSet} onCompleteSet={completeSet} onClose={() => setFocus(false)} onFinish={handleComplete} />}
+{focus && <FocusMode uid={profile?.id} rest={restHere} restLeft={live.left} onStartRest={startTimer} exercises={exercises} logs={logs} onUpdateSet={updateSet} onCompleteSet={completeSet} onClose={() => setFocus(false)} onFinish={handleComplete} />}
 {demo && <ExerciseDetailModal exercise={demo} onClose={() => setDemo(null)} />}
 
 {showQuitConfirm && (
@@ -518,12 +590,12 @@ export default function SessionLogger() {
                 <h3 className="text-label font-semibold">Abandonner la séance ?</h3>
                 <button onClick={() => setShowQuitConfirm(false)} className="text-gray-500 hover:text-label"><X size={18} /></button>
               </div>
-              <p className="text-gray-400 text-sm">Ta progression ne sera pas sauvegardée.</p>
+              <p className="text-gray-400 text-sm">Les séries saisies seront effacées. Pour faire une pause, quitte simplement la page : ta séance reste enregistrée et tu pourras la reprendre.</p>
               <div className="flex gap-3">
                 <button onClick={() => setShowQuitConfirm(false)}
                   className="flex-1 py-3 border border-contrast/10 text-gray-300 rounded-2xl text-sm font-medium">Continuer</button>
-                <button onClick={() => navigate('/client/program', { replace: true })}
-                  className="flex-1 py-3 bg-red-600 hover:bg-red-700 text-white rounded-2xl text-sm font-medium transition-colors">Quitter</button>
+                <button onClick={quitSession}
+                  className="flex-1 py-3 bg-red-600 hover:bg-red-700 text-white rounded-2xl text-sm font-medium transition-colors">Abandonner</button>
               </div>
             </div>
           </div>
