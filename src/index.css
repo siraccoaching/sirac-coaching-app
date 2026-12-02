@@ -6,7 +6,7 @@
 /* ── Palette inspirée des couleurs système d'iOS ─────────────────────────────
    Les composants utilisent ces variables : le thème clair / sombre change tout d'un coup.
    Thème appliqué via <html data-theme="light|dark"> (voir src/lib/theme.js). */
-:root { --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px); }
+:root { --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px); --vfix: 0px; }
 
 :root, :root[data-theme="light"] {
   --bg-rgb: 242 242 247;          /* systemGroupedBackground */
@@ -110,7 +110,8 @@
 }
 
 @layer base {
-  html { @apply h-full; background: var(--bg); transition: background-color .3s ease; overscroll-behavior-y: none; -webkit-text-size-adjust: 100%; }
+  /* --vfix : correction d'un bug iOS (app installée) où la page est plus courte que l'écran, voir lib/viewportFix.js */
+  html { height: calc(100% + var(--vfix)); background: var(--bg); transition: background-color .3s ease; overscroll-behavior-y: none; -webkit-text-size-adjust: 100%; }
   body {
     @apply h-full antialiased;
     overscroll-behavior-y: none;
@@ -162,6 +163,9 @@ div[style*="position: fixed"][style*="inset: 0"] > div[style*="20px 20px 0"],
 div[style*="position: fixed"][style*="inset: 0"] > div[style*="18px 18px 0"],
 div[style*="position: fixed"][style*="inset: 0"] > div[style*="16px 16px 0"],
 div[style*="position: fixed"][style*="inset: 0"] > div[style*="24px 24px 0"] { padding-bottom: calc(24px + var(--sab)) !important; }
+
+/* Bug iOS (voir lib/viewportFix.js) : les éléments fixés en bas descendent jusqu'au vrai bas de l'écran */
+div[style*="position: fixed"][style*="inset: 0"], .fixed.inset-0 { bottom: calc(0px - var(--vfix)) !important; }
 
 /* Fenêtres modales (fond + feuille qui monte) */
 div[style*="position: fixed"][style*="inset: 0"],

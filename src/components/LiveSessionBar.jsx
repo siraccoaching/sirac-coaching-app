@@ -27,7 +27,7 @@ export default function LiveSessionBar() {
   if (!uid) return null
   const onSession = draft && pathname === draft.url
   const done = rest && left === 0
-  const bottom = 'calc(64px + var(--sab))'
+  const bottom = 'calc(64px + var(--sab) - var(--vfix))'
 
   if (done) return (
     <div role="alert" data-testid="rest-done" className="ios-pop" style={{ position: 'fixed', left: 12, right: 12, bottom, zIndex: 45, display: 'flex', alignItems: 'center', gap: 10, padding: '12px 14px', borderRadius: 16, background: 'linear-gradient(135deg,#34c759,#30b0c7)', color: 'white', boxShadow: '0 8px 24px rgba(0,0,0,.25)' }}>
