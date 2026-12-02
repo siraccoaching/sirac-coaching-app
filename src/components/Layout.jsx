@@ -87,7 +87,7 @@ export function PageLayout({ children, title, subtitle, back, action, fill = fal
       {/* Barre d'onglets translucide façon iOS */}
       {navItems && (
         <nav style={{
-          position: 'fixed', bottom: 'calc(0px - var(--vfix))', left: 0, right: 0, height: 'calc(56px + var(--sab))', paddingBottom: 'var(--sab)',
+          position: 'fixed', bottom: 0, left: 0, right: 0, height: 'calc(56px + var(--sab))', paddingBottom: 'var(--sab)',
           background: 'var(--bar-bg)', backdropFilter: 'saturate(180%) blur(20px)', WebkitBackdropFilter: 'saturate(180%) blur(20px)',
           borderTop: '0.5px solid var(--bar-border)', display: 'flex', zIndex: 40,
         }}>

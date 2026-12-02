@@ -110,7 +110,9 @@
 }
 
 @layer base {
-  html { @apply h-full; background: var(--bg); transition: background-color .3s ease; overscroll-behavior-y: none; -webkit-text-size-adjust: 100%; }
+  /* --vfix : bug iOS (app installée) où la page est plus courte que l'écran et coupe l'affichage ; voir lib/viewportFix.js.
+     Agrandir la page suffit : iOS place alors les éléments fixés en bas au vrai bas de l'écran. */
+  html { height: calc(100% + var(--vfix)); background: var(--bg); transition: background-color .3s ease; overscroll-behavior-y: none; -webkit-text-size-adjust: 100%; }
   body {
     @apply h-full antialiased;
     overscroll-behavior-y: none;
@@ -162,9 +164,6 @@ div[style*="position: fixed"][style*="inset: 0"] > div[style*="20px 20px 0"],
 div[style*="position: fixed"][style*="inset: 0"] > div[style*="18px 18px 0"],
 div[style*="position: fixed"][style*="inset: 0"] > div[style*="16px 16px 0"],
 div[style*="position: fixed"][style*="inset: 0"] > div[style*="24px 24px 0"] { padding-bottom: calc(24px + var(--sab)) !important; }
-
-/* Bug iOS (voir lib/viewportFix.js) : les éléments fixés en bas descendent jusqu'au vrai bas de l'écran */
-div[style*="position: fixed"][style*="inset: 0"], .fixed.inset-0 { bottom: calc(0px - var(--vfix)) !important; }
 
 /* Fenêtres modales (fond + feuille qui monte) */
 div[style*="position: fixed"][style*="inset: 0"],
