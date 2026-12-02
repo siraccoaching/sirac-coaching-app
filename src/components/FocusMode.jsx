@@ -4,21 +4,16 @@ import { X, Check, SkipForward, Minus, Plus } from 'lucide-react'
 import { ExerciseAnimation } from './ExerciseDemo'
 import { haptic } from '../lib/fx'
 import { formatTarget, measureOf, setHint, rpeLabel } from '../lib/measure'
+import { addRest, stopRest } from '../lib/liveSession'
 
 // Mode focus : une série à la fois, grosses commandes, anneau de récupération plein écran.
-export default function FocusMode({ exercises, logs, onUpdateSet, onCompleteSet, onClose, onFinish }) {
+export default function FocusMode({ uid, rest: liveRest, restLeft, onStartRest, exercises, logs, onUpdateSet, onCompleteSet, onClose, onFinish }) {
   const steps = useMemo(() => exercises.flatMap(ex => (logs[ex.id]?.sets || []).map((_, si) => ({ ex, si }))), [exercises, logs])
   const firstTodo = Math.max(0, steps.findIndex(s => !logs[s.ex.id]?.sets[s.si]?._done))
   const [i, setI] = useState(firstTodo)
-  const [rest, setRest] = useState(null) // { total, left }
+  // Chrono partagé avec la page séance : il continue si l'app passe en arrière-plan
+  const rest = liveRest && restLeft > 0 ? { total: liveRest.seconds, left: restLeft } : null
   const step = steps[Math.min(i, steps.length - 1)]
-
-  useEffect(() => {
-    if (!rest) return
-    if (rest.left <= 0) { haptic([30, 60, 30]); setRest(null); return }
-    const t = setTimeout(() => setRest(r => r && { ...r, left: r.left - 1 }), 1000)
-    return () => clearTimeout(t)
-  }, [rest])
 
   if (!step) return null
   const { ex, si } = step
@@ -36,7 +31,7 @@ export default function FocusMode({ exercises, logs, onUpdateSet, onCompleteSet,
     onCompleteSet(ex.id, si)
     const next = i + 1
     setI(next)
-    if (next < steps.length && ex.rest_seconds > 0) setRest({ total: ex.rest_seconds, left: ex.rest_seconds })
+    if (next < steps.length && ex.rest_seconds > 0) onStartRest(ex.rest_seconds, ex.name)
   }
 
   const R = 120, C = 2 * Math.PI * R
@@ -71,8 +66,8 @@ export default function FocusMode({ exercises, logs, onUpdateSet, onCompleteSet,
             Ensuite : <b style={{ color: 'var(--label)' }}>{steps[i]?.ex.name}</b> · série {steps[i]?.si + 1}
           </p>
           <div style={{ display: 'flex', gap: 12 }}>
-            <button onClick={() => setRest(r => ({ ...r, left: r.left + 15, total: r.total + 15 }))} style={pill}>+15 s</button>
-            <button onClick={() => setRest(null)} style={{ ...pill, background: 'var(--accent)', color: 'white' }}><SkipForward size={16} /> Passer</button>
+            <button onClick={() => addRest(uid, 15)} style={pill}>+15 s</button>
+            <button onClick={() => stopRest(uid)} style={{ ...pill, background: 'var(--accent)', color: 'white' }}><SkipForward size={16} /> Passer</button>
           </div>
         </div>
       ) : done ? (

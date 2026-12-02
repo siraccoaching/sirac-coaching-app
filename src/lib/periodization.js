@@ -38,8 +38,11 @@ export function applyWeek(ex, week) {
   const o = week && ex?.week_overrides?.[week]
   if (!o) return ex
   const out = { ...ex, _week: week }
-  for (const k of ['sets', 'sets_text', 'reps', 'load', 'rpe', 'rpe_text', 'rest_text']) if (o[k] !== undefined && o[k] !== '') out[k] = o[k]
+  for (const k of ['sets', 'sets_text', 'reps', 'load', 'rpe', 'rpe_text', 'rest_text', 'rest_seconds', 'tempo']) if (o[k] !== undefined && o[k] !== '') out[k] = o[k]
   if (o.sets !== undefined && o.sets_text === undefined) out.sets_text = null
+  if (o.rest_seconds !== undefined && o.rest_text === undefined) out.rest_text = null
+  if (o.rpe !== undefined && o.rpe_text === undefined) out.rpe_text = null
+  if (o.rpe_text !== undefined && o.rpe === undefined) out.rpe = null
   if (o.note) out.week_note = o.note
   return out
 }

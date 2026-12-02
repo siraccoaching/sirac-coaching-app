@@ -25,6 +25,11 @@ export default async function handler(req, res) {
   } else if (table === 'program_assignments') {
     to = r.client_id
     payload = { title: 'Programme mis à jour', body: 'Ton coach a publié ton programme. Ouvre-le pour voir tes séances.', url: '/client/program', tag: 'prog-' + r.client_id }
+  } else if (table === 'rest_timers' && r.client_id) {
+    // Fin du chrono de récupération (app fermée ou en arrière-plan)
+    to = r.client_id
+    const url = typeof r.url === 'string' && r.url.startsWith('/client/') ? r.url : '/client/program'
+    payload = { title: '⏰ Récup terminée', body: r.exercise ? `Reprends ta série : ${String(r.exercise).slice(0, 80)}` : 'Reprends ta série', url, tag: 'rest-' + r.client_id }
   } else if (table === 'nutrition_plans' && r.client_id) {
     to = r.client_id
     payload = { title: 'Plan nutritionnel', body: 'Ton coach a mis à jour ton plan nutritionnel.', url: '/client/nutrition', tag: 'nutri-' + r.client_id }
