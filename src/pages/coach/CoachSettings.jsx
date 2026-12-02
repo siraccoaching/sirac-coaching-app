@@ -6,6 +6,7 @@ import { PageLayout, Card } from '../../components/Layout'
 import ThemePicker from '../../components/ThemePicker'
 import NotificationSettings from '../../components/NotificationSettings'
 import { Calendar, Save, CheckCircle, ExternalLink, Link, Copy, RefreshCw } from 'lucide-react'
+import { viewportInfo } from '../../lib/viewportFix'
 
 const inputStyle = {
   WebkitTextFillColor: 'var(--label)',
@@ -73,6 +74,7 @@ export default function CoachSettings() {
       <div className="p-4 pb-10 space-y-4">
         <ThemePicker />
         <p style={{ margin: '4px 16px 0', fontSize: 13, color: 'var(--label2)' }}>Pages légales : <a href="/legal/mentions" style={{ color: 'var(--accent-text)' }}>Mentions légales</a> · <a href="/legal/confidentialite" style={{ color: 'var(--accent-text)' }}>Confidentialité</a> · <a href="/legal/cgu" style={{ color: 'var(--accent-text)' }}>Conditions</a></p>
+        <ScreenInfo />
         <NotificationSettings />
 
         <Card className="p-4 space-y-4">
@@ -162,4 +164,11 @@ export default function CoachSettings() {
       </div>
     </PageLayout>
   )
+}
+
+// Infos d'affichage (aide au diagnostic sur iPhone)
+function ScreenInfo() {
+  const [v, setV] = useState(() => viewportInfo())
+  useEffect(() => { const t = setTimeout(() => setV(viewportInfo()), 600); return () => clearTimeout(t) }, [])
+  return <p data-testid="screen-info" style={{ margin: '6px 16px 0', fontSize: 11, color: 'var(--label3)' }}>Écran : {v.innerH}/{v.screenH} · haut {v.sat} · {v.standalone ? 'app' : 'navigateur'} · correction {v.fix}</p>
 }
