@@ -6,6 +6,7 @@ import { PageLayout } from '../../components/Layout'
 import ThemePicker from '../../components/ThemePicker'
 import NotificationSettings from '../../components/NotificationSettings'
 import MyData from '../../components/MyData'
+import { AvatarPicker } from '../../components/Avatar'
 import { Save, Zap } from 'lucide-react'
 
 const ACTIVITY_LEVELS = [
@@ -38,6 +39,7 @@ function calcTDEE(bmr, activityLevel) {
 
 export default function Profile() {
   const { profile } = useAuth()
+  const [avatar, setAvatar] = useState(undefined)
   const navigate = useNavigate()
   const [form, setForm] = useState({ name:'', height:'', weight:'', birth_date:'', sex:'', activity_level:'' })
   const [saving, setSaving] = useState(false)
@@ -81,6 +83,9 @@ export default function Profile() {
   return (
     <PageLayout title="Profil">
       <div style={{padding:'16px 16px 100px', display:'flex', flexDirection:'column', gap:16, maxWidth:640, margin:'0 auto'}}>
+        {profile?.id && <div style={{background:'var(--card)', borderRadius:16, padding:16}}>
+          <AvatarPicker userId={profile.id} url={avatar === undefined ? profile.avatar_url : avatar} name={profile.name} onChange={setAvatar} />
+        </div>}
         <ThemePicker />
         <NotificationSettings />
 

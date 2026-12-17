@@ -110,7 +110,7 @@ export default function MyProgram() {
         )}
         {ph?.before && <div className="ios-group" style={{ padding: 14, fontSize: 14, color: 'var(--label2)' }}>📅 Ton programme commence dans {ph.startsIn} jour{ph.startsIn > 1 ? 's' : ''}.</div>}
 
-        <ProgramPlanner clientId={profile.id} sessions={orderedSessions} planSessions={ph?.blockId ? orderedSessions.filter(x => x.block_id === ph.blockId) : null} />
+        <ProgramPlanner clientId={profile.id} sessions={orderedSessions} planSessions={ph?.blockId ? orderedSessions.filter(x => x.block_id === ph.blockId) : null} blocks={isBlock ? blocks : null} start={prog._start} />
 
         <Card className="p-4">
           <div className="flex items-center justify-between mb-2">

@@ -16,6 +16,7 @@ function devApi() {
           let body = ''
           for await (const chunk of req) body += chunk
           req.body = body ? JSON.parse(body) : {}
+          req.query = Object.fromEntries(new URLSearchParams(req.url.split('?')[1] || ''))  // comme sur Vercel
           res.status = code => { res.statusCode = code; return res }
           res.json = obj => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(obj)) }
           await mod.default(req, res)

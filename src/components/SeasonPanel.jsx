@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { phaseAt, phaseDates } from '../lib/periodization'
-import { Plus, Trash2 } from 'lucide-react'
+import { Plus, Trash2, Pencil, Check, X } from 'lucide-react'
 
 const TYPES = { match: '🏈 Match', bye: '😴 Bye week', test: '📋 Tests', autre: '📌 Autre' }
 const fmt = d => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })
@@ -12,6 +12,7 @@ export default function SeasonPanel({ clientId, program, onStartChange }) {
   const [events, setEvents] = useState([])
   const [form, setForm] = useState({ date: '', type: 'match', label: '' })
   const [msg, setMsg] = useState('')
+  const [edit, setEdit] = useState(null)   // événement en cours de modification
 
   useEffect(() => { if (clientId) load() }, [clientId, program?.id])
   async function load() {
@@ -36,6 +37,12 @@ export default function SeasonPanel({ clientId, program, onStartChange }) {
     setForm(f => ({ ...f, date: '', label: '' })); load()
   }
   async function del(id) { await supabase.from('client_events').delete().eq('id', id); load() }
+  async function saveEdit() {
+    if (!edit?.date) return
+    const { error } = await supabase.from('client_events').update({ date: edit.date, type: edit.type, label: edit.label?.trim() || null }).eq('id', edit.id)
+    if (error) { setMsg('Erreur : ' + error.message); return }
+    setEdit(null); setMsg('Événement modifié ✓'); setTimeout(() => setMsg(''), 2500); load()
+  }
 
   const blocks = program?.program_blocks || []
   const dates = phaseDates(blocks, start)
@@ -81,11 +88,26 @@ export default function SeasonPanel({ clientId, program, onStartChange }) {
         <button data-testid="add-event" onClick={addEvent} disabled={!form.date} aria-label="Ajouter l’événement"
           style={{ width: 44, border: 'none', borderRadius: 10, background: 'var(--accent)', color: 'white', cursor: 'pointer', opacity: form.date ? 1 : .5, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Plus size={18} /></button>
       </div>
-      {upcoming.length === 0 ? <p style={{ margin: '8px 0 0', fontSize: 13, color: 'var(--label2)' }}>Aucun événement à venir.</p> : upcoming.slice(0, 12).map(e => (
+      {upcoming.length === 0 ? <p style={{ margin: '8px 0 0', fontSize: 13, color: 'var(--label2)' }}>Aucun événement à venir.</p> : upcoming.slice(0, 12).map(e => edit?.id === e.id ? (
+        <div key={e.id} data-testid="event-edit" style={{ padding: '8px 0', borderBottom: '0.5px solid var(--separator)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+            <input type="date" value={edit.date} onChange={x => setEdit(v => ({ ...v, date: x.target.value }))} style={inp} aria-label="Nouvelle date" />
+            <select value={edit.type} onChange={x => setEdit(v => ({ ...v, type: x.target.value }))} style={inp} aria-label="Nouveau type">
+              {Object.entries(TYPES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input value={edit.label || ''} onChange={x => setEdit(v => ({ ...v, label: x.target.value }))} placeholder="Adversaire, lieu…" style={{ ...inp, flex: 1 }} aria-label="Nouveau détail" />
+            <button data-testid="save-event" onClick={saveEdit} aria-label="Enregistrer l’événement" style={{ width: 44, border: 'none', borderRadius: 10, background: 'var(--accent)', color: 'white', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Check size={18} /></button>
+            <button onClick={() => setEdit(null)} aria-label="Annuler" style={{ width: 44, border: 'none', borderRadius: 10, background: 'var(--fill)', color: 'var(--label)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><X size={18} /></button>
+          </div>
+        </div>
+      ) : (
         <div key={e.id} data-testid="event-row" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 2px', borderBottom: '0.5px solid var(--separator)', fontSize: 14 }}>
           <span style={{ width: 92, color: 'var(--label2)', fontSize: 13 }}>{new Date(e.date + 'T12:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })}</span>
           <span style={{ flex: 1, color: 'var(--label)' }}>{TYPES[e.type]}{e.label ? ` · ${e.label}` : ''}</span>
-          <button onClick={() => del(e.id)} aria-label="Supprimer l’événement" style={{ background: 'none', border: 'none', color: 'var(--label3)', cursor: 'pointer' }}><Trash2 size={14} /></button>
+          <button data-testid="edit-event" onClick={() => setEdit({ id: e.id, date: e.date, type: e.type, label: e.label || '' })} aria-label="Modifier l’événement" style={{ background: 'none', border: 'none', color: 'var(--accent-text)', cursor: 'pointer', padding: 4 }}><Pencil size={14} /></button>
+          <button onClick={() => del(e.id)} aria-label="Supprimer l’événement" style={{ background: 'none', border: 'none', color: 'var(--label3)', cursor: 'pointer', padding: 4 }}><Trash2 size={14} /></button>
         </div>
       ))}
     </div>
