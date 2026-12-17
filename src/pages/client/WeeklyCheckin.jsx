@@ -23,6 +23,7 @@ function getMonday(date = new Date()) {
   const day = d.getDay()
   const diff = d.getDate() - day + (day === 0 ? -6 : 1)
   d.setDate(diff)
+  d.setHours(12, 0, 0, 0) // midi : évite de basculer sur le dimanche autour de minuit (fuseau horaire)
   return d.toISOString().split('T')[0]
 }
 

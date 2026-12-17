@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { supabase } from '../lib/supabase'
 import { localDateStr } from '../lib/nutrition'
-import { matchDayLabel, sessionMatchOffset } from '../lib/periodization'
+import { matchDayLabel, sessionMatchOffset, phaseDates } from '../lib/periodization'
 import { haptic } from '../lib/fx'
 import { ChevronLeft, ChevronRight, CalendarDays, Plus, X, Play, Trash2, Check, GripVertical } from 'lucide-react'
 import { cacheGet, cacheSet, isOffline } from '../lib/offline'
@@ -19,7 +19,7 @@ const fmtDay = d => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'shor
 // Planning du client : il place les séances de son programme sur les jours de son choix
 // et peut les déplacer (glisser-déposer, ou toucher la séance puis choisir un autre jour).
 // En lecture seule pour le coach (fiche client).
-export default function ProgramPlanner({ clientId, sessions, planSessions, readOnly = false }) {
+export default function ProgramPlanner({ clientId, sessions, planSessions, blocks = null, start = null, readOnly = false }) {
   const navigate = useNavigate()
   const [week, setWeek] = useState(() => mondayOf(new Date()))
   const [rows, setRows] = useState([])
@@ -219,15 +219,24 @@ export default function ProgramPlanner({ clientId, sessions, planSessions, readO
         </Sheet>
       )}
 
-      {wizard && <PlanWizard sessions={planSessions?.length ? planSessions : sessions} color={color} clientId={clientId} onClose={() => setWizard(false)} onDone={() => { setWizard(false); setWeek(mondayOf(new Date())); load() }} />}
+      {wizard && <PlanWizard sessions={planSessions?.length ? planSessions : sessions} allSessions={sessions} blocks={blocks} start={start} color={color} clientId={clientId} onClose={() => setWizard(false)} onDone={() => { setWizard(false); setWeek(mondayOf(new Date())); load() }} />}
     </div>
   )
 }
 
 // Planification rapide : jours de la semaine pour chaque séance, sur plusieurs semaines.
-function PlanWizard({ sessions, color, clientId, onClose, onDone }) {
+// Séances qu'on ne planifie pas chaque semaine par défaut (à placer à la main) : tests, tournoi, variante « 2 matchs »
+const OPTIONAL = /^(tests|jour de tournoi|lendemain de tournoi)|semaine à 2 matchs/i
+
+function PlanWizard({ sessions: phaseSessions, allSessions = [], blocks, start, color, clientId, onClose, onDone }) {
   const defaults = [[0], [2], [4], [1], [3], [5], [6]]
-  const offsets = Object.fromEntries(sessions.map(s => [s.id, sessionMatchOffset(s.name)]))
+  const multi = (blocks?.length || 0) > 1 && !!start
+  const [scope, setScope] = useState('phase')   // 'phase' = séances en cours · 'all' = tout le programme
+  const all = scope === 'all' && multi
+  const sessions = all ? allSessions : phaseSessions
+  const ranges = useMemo(() => multi ? phaseDates(blocks, start).map(r => ({ id: r.block.id, name: r.block.name, from: localDateStr(r.start), to: localDateStr(r.end),
+    sessions: allSessions.filter(x => x.block_id === r.block.id) })) : [], [multi, blocks, start, allSessions])
+  const offsets = Object.fromEntries(allSessions.concat(phaseSessions).map(s => [s.id, sessionMatchOffset(s.name)]))
   const hasOffsets = Object.values(offsets).some(v => v !== null)
   const [matches, setMatches] = useState([])
   const [byMatch, setByMatch] = useState(true)
@@ -238,12 +247,35 @@ function PlanWizard({ sessions, color, clientId, onClose, onDone }) {
   const matchMode = hasOffsets && matches.length > 0 && byMatch
   // jour proposé : celui écrit dans le nom de la séance (« Lundi — … »), sinon réparti dans la semaine
   const dayIn = name => { const n = String(name || '').toLowerCase(); const i = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'].findIndex(d => n.includes(d)); return i < 0 ? null : i }
-  const [pick, setPick] = useState(() => Object.fromEntries(sessions.map((s, i) => [s.id, dayIn(s.name) !== null ? [dayIn(s.name)] : defaults[i % 7]])))
+  const defPick = list => Object.fromEntries(list.map((s, i) => [s.id, OPTIONAL.test(s.name) ? [] : dayIn(s.name) !== null ? [dayIn(s.name)] : defaults[i % 7]]))
+  const [pick, setPick] = useState(() => ({ ...defPick(phaseSessions), ...Object.fromEntries((blocks || []).flatMap(b => Object.entries(defPick(allSessions.filter(x => x.block_id === b.id))))), ...defPick(phaseSessions) }))
   const [weeks, setWeeks] = useState(4)
   const [busy, setBusy] = useState(false)
-  const toggle = (sid, d) => setPick(p => ({ ...p, [sid]: p[sid].includes(d) ? p[sid].filter(x => x !== d) : [...p[sid], d].sort() }))
+  const toggle = (sid, d) => setPick(p => { const cur = p[sid] || []; return { ...p, [sid]: cur.includes(d) ? cur.filter(x => x !== d) : [...cur, d].sort() } })
   const horizon = localDateStr(addDays(new Date(), weeks * 7))
-  const total = matchMode
+  const today0 = localDateStr(new Date())
+  // Tout le programme : chaque phase à ses dates, avec ses propres séances
+  const planAll = () => {
+    const ins = []
+    for (const r of ranges) {
+      if (r.to < today0) continue
+      for (let d = new Date(r.from + 'T12:00'); localDateStr(d) <= r.to; d = addDays(d, 1)) {
+        const ds = localDateStr(d); if (ds < today0) continue
+        const wd = (d.getDay() + 6) % 7
+        for (const s of r.sessions) {
+          if (matchMode && offsets[s.id] !== null) continue
+          if ((pick[s.id] || []).includes(wd)) ins.push({ client_id: clientId, program_session_id: s.id, date: ds })
+        }
+      }
+      if (matchMode) for (const m of matches) for (const s of r.sessions) {
+        if (offsets[s.id] === null) continue
+        const ds = localDateStr(addDays(new Date(m + 'T12:00'), offsets[s.id]))
+        if (ds >= today0 && ds >= r.from && ds <= r.to) ins.push({ client_id: clientId, program_session_id: s.id, date: ds })
+      }
+    }
+    return ins
+  }
+  const total = all ? planAll().length : matchMode
     ? matches.filter(m => m <= horizon).length * Object.values(offsets).filter(v => v !== null).length + Object.entries(pick).filter(([id]) => offsets[id] === null).reduce((n, [, a]) => n + a.length, 0) * weeks
     : Object.values(pick).reduce((n, a) => n + a.length, 0) * weeks
 
@@ -251,8 +283,8 @@ function PlanWizard({ sessions, color, clientId, onClose, onDone }) {
     setBusy(true)
     const today = localDateStr(new Date())
     const monday = mondayOf(new Date())
-    const ins = []
-    for (let w = 0; w < weeks; w++) for (const s of sessions) {
+    const ins = all ? planAll() : []
+    if (!all) for (let w = 0; w < weeks; w++) for (const s of sessions) {
       if (matchMode && offsets[s.id] !== null) continue
       for (const d of pick[s.id] || []) {
         const ds = localDateStr(addDays(monday, w * 7 + d))
@@ -260,7 +292,7 @@ function PlanWizard({ sessions, color, clientId, onClose, onDone }) {
       }
     }
     // Séances « J-4 », « J+1 »… calées sur chaque match
-    if (matchMode) for (const m of matches.filter(x => x <= horizon)) for (const s of sessions) {
+    if (matchMode && !all) for (const m of matches.filter(x => x <= horizon)) for (const s of sessions) {
       if (offsets[s.id] === null) continue
       const ds = localDateStr(addDays(new Date(m + 'T12:00'), offsets[s.id]))
       if (ds >= today) ins.push({ client_id: clientId, program_session_id: s.id, date: ds })
@@ -279,13 +311,37 @@ function PlanWizard({ sessions, color, clientId, onClose, onDone }) {
   return (
     <Sheet title="Planifier mon programme" subtitle="Choisis tes jours d’entraînement pour chaque séance" onClose={onClose}>
       <div data-testid="plan-wizard" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {multi && (
+          <div style={{ display: 'flex', background: 'var(--fill)', borderRadius: 10, padding: 2, gap: 2 }}>
+            {[['phase', 'Phase en cours'], ['all', 'Tout le programme']].map(([k, l]) => (
+              <button key={k} role="radio" aria-checked={scope === k} data-testid={'scope-' + k} onClick={() => setScope(k)}
+                style={{ flex: 1, border: 'none', borderRadius: 8, padding: '8px 0', fontSize: 14, fontWeight: 600, cursor: 'pointer',
+                  background: scope === k ? 'var(--segment)' : 'transparent', color: scope === k ? 'var(--label)' : 'var(--label2)' }}>{l}</button>
+            ))}
+          </div>
+        )}
+        {all && <p style={{ margin: 0, fontSize: 13, color: 'var(--label2)' }}>Chaque phase est planifiée à ses dates, jusqu'au {new Date((ranges[ranges.length - 1]?.to || today0) + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}. Les jours proposés viennent du nom des séances : ouvre une phase pour les changer.</p>}
         {hasOffsets && matches.length > 0 && (
           <label data-testid="by-match" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 12, background: 'rgba(255,59,48,0.1)', fontSize: 14, color: 'var(--label)', cursor: 'pointer' }}>
             <input type="checkbox" checked={byMatch} onChange={e => setByMatch(e.target.checked)} style={{ width: 20, height: 20, accentColor: '#ff3b30' }} />
             <span>🏈 Caler les séances J-x sur mes {matches.length} prochain{matches.length > 1 ? 's' : ''} match{matches.length > 1 ? 's' : ''}</span>
           </label>
         )}
-        {sessions.filter(s => !(matchMode && offsets[s.id] !== null)).map(s => (
+        {all && ranges.filter(r => r.to >= today0).map(r => {
+          const list = r.sessions.filter(s => !(matchMode && offsets[s.id] !== null))
+          const perWeek = list.reduce((n, s) => n + (pick[s.id]?.length || 0), 0)
+          return (
+            <details key={r.id} data-testid="plan-phase" style={{ background: 'var(--fill)', borderRadius: 12, padding: '8px 10px' }}>
+              <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 600, color: 'var(--label)' }}>{r.name}
+                <span style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--label2)' }}>{new Date(r.from + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} → {new Date(r.to + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} · {perWeek} séance{perWeek > 1 ? 's' : ''} / semaine</span>
+              </summary>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
+                {list.map(s => <DayPicker key={s.id} s={s} pick={pick} toggle={toggle} color={color} />)}
+              </div>
+            </details>
+          )
+        })}
+        {!all && sessions.filter(s => !(matchMode && offsets[s.id] !== null)).map(s => (
           <div key={s.id}>
             <p style={{ margin: '0 0 6px', fontSize: 15, fontWeight: 600, color: 'var(--label)', display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{ width: 10, height: 10, borderRadius: 5, background: color(s.id) }} />{s.name}
@@ -302,16 +358,16 @@ function PlanWizard({ sessions, color, clientId, onClose, onDone }) {
             </div>
           </div>
         ))}
-        <div>
+        {!all && <div>
           <p style={sheetLabel}>Pendant</p>
           <div style={{ display: 'flex', background: 'var(--fill)', borderRadius: 10, padding: 2, gap: 2 }}>
-            {[1, 2, 4, 8].map(w => (
+            {(multi ? [1, 2, 4, 8] : [1, 2, 4, 8, 12, 16]).map(w => (
               <button key={w} role="radio" aria-checked={w === weeks} onClick={() => setWeeks(w)}
                 style={{ flex: 1, border: 'none', borderRadius: 8, padding: '8px 0', fontSize: 14, fontWeight: 600, cursor: 'pointer',
                   background: w === weeks ? 'var(--segment)' : 'transparent', color: w === weeks ? 'var(--label)' : 'var(--label2)' }}>{w} sem.</button>
             ))}
           </div>
-        </div>
+        </div>}
         <button data-testid="plan-wizard-save" onClick={save} disabled={busy || !total} style={{ ...mainBtn, opacity: busy || !total ? .6 : 1 }}>
           <Check size={17} /> {busy ? 'Enregistrement…' : `Planifier ${total} séance${total > 1 ? 's' : ''}`}
         </button>
@@ -343,3 +399,23 @@ const mainBtn = { width: '100%', marginTop: 12, display: 'flex', alignItems: 'ce
 const sheetLabel = { margin: '16px 0 6px', fontSize: 13, fontWeight: 700, color: 'var(--label2)', textTransform: 'uppercase', letterSpacing: '.04em' }
 const input = { width: '100%', boxSizing: 'border-box', background: 'var(--fill)', border: 'none', borderRadius: 10, padding: '10px 12px', fontSize: 16, color: 'var(--label)' }
 const rowBtn = { width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '13px 4px', background: 'none', border: 'none', borderBottom: '0.5px solid var(--separator)', cursor: 'pointer', color: 'var(--label)', fontSize: 15 }
+
+function DayPicker({ s, pick, toggle, color }) {
+  return (
+    <div>
+      <p style={{ margin: '0 0 6px', fontSize: 14, fontWeight: 600, color: 'var(--label)', display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span style={{ width: 10, height: 10, borderRadius: 5, background: color(s.id), flexShrink: 0 }} />{s.name}
+      </p>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0,1fr))', gap: 5 }}>
+        {DAY_SHORT.map((l, d) => {
+          const on = pick[s.id]?.includes(d)
+          return (
+            <button key={d} aria-pressed={on} aria-label={`${s.name} le ${DAY_LONG[d]}`} onClick={() => toggle(s.id, d)}
+              style={{ padding: '8px 0', borderRadius: 10, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 700,
+                background: on ? color(s.id) : 'var(--card)', color: on ? 'white' : 'var(--label2)' }}>{l}</button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}

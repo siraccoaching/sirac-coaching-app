@@ -134,6 +134,7 @@ function SessionView({ sess, open, onToggle }) {
                 {restLabel(ex) && <Pill label="Récup" value={restLabel(ex)} icon={<Clock size={9} />} />}
                 {ex.tempo && <Pill label="Tempo" value={ex.tempo} />}
                 {Object.keys(ex.week_overrides || {}).length > 0 && <Pill label="📈" value={`progression ${Object.keys(ex.week_overrides).length} sem.`} />}
+                {ex.alternatives?.length > 0 && <Pill label="🔁" value={ex.alternatives.map(x => x.name).join(' · ')} />}
               </div>
               {ex.notes && <p className="text-gray-500 text-xs mt-1.5">{ex.notes}</p>}
               {ex.video_url && (

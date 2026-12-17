@@ -21,13 +21,27 @@ export default function ClientHome() {
   const [totalSessions, setTotalSessions] = useState(0)
   const [loading, setLoading] = useState(true)
   const [rings, setRings] = useState(null)
+  const [due, setDue] = useState({ bilan: false, mens: false })
 
   useEffect(() => { if (profile?.id) loadDashboard() }, [profile?.id])
 
   async function loadDashboard() {
     setLoading(true)
-    await Promise.all([loadNextSession(), loadCompletions(), loadMessages(), loadRings()])
+    await Promise.all([loadNextSession(), loadCompletions(), loadMessages(), loadRings(), loadDue()])
     setLoading(false)
+  }
+
+  // Rappels : bilan de la semaine (du vendredi au dimanche) et mensurations du mois (10 premiers jours)
+  async function loadDue() {
+    const now = new Date()
+    const wd = (now.getDay() + 6) % 7
+    const monday = new Date(now); monday.setDate(now.getDate() - wd)
+    const monthStart = localDateStr(new Date(now.getFullYear(), now.getMonth(), 1))
+    const [{ data: ck }, { data: ms }] = await Promise.all([
+      supabase.from('weekly_checkins').select('id').eq('client_id', profile.id).eq('week_start', localDateStr(monday)).limit(1),
+      supabase.from('client_measurements').select('id').eq('client_id', profile.id).gte('measured_at', monthStart).limit(1),
+    ])
+    setDue({ bilan: wd >= 4 && !(ck || []).length, mens: now.getDate() <= 10 && !(ms || []).length })
   }
 
   async function loadNextSession() {
@@ -140,6 +154,9 @@ export default function ClientHome() {
           </button>
         )}
 
+        {due.bilan && <Reminder testid="due-bilan" color="#ff9f0a" icon={ClipboardList} title="Fais ton bilan de la semaine" text="2 minutes : énergie, sommeil, stress. Ton coach ajuste la suite." onClick={() => navigate('/client/checkin')} />}
+        {due.mens && <Reminder testid="due-mens" color="#30b0c7" icon={Ruler} title="Mensurations du mois" text="Poids et mesures du début de mois, pour suivre ta progression." onClick={() => navigate('/client/measurements')} />}
+
         {rings && <ActivityRings rings={rings} />}
 
         {/* Statistiques */}
@@ -212,5 +229,18 @@ export default function ClientHome() {
         ]} />
       </div>
     </PageLayout>
+  )
+}
+
+function Reminder({ testid, color, icon: Icon, title, text, onClick }) {
+  return (
+    <button data-testid={testid} onClick={onClick} className="ios-group"
+      style={{ border: 'none', padding: '14px 16px', textAlign: 'left', cursor: 'pointer', display: 'flex', gap: 12, alignItems: 'center', boxShadow: `inset 3px 0 0 ${color}` }}>
+      <span style={{ width: 34, height: 34, borderRadius: 9, background: color, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Icon size={18} color="white" /></span>
+      <span>
+        <span style={{ display: 'block', fontSize: 15, fontWeight: 600, color: 'var(--label)' }}>{title}</span>
+        <span style={{ display: 'block', fontSize: 13, color: 'var(--label2)' }}>{text}</span>
+      </span>
+    </button>
   )
 }

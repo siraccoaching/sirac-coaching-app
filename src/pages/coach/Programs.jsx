@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../lib/hooks'
 import { PageLayout, Card, Badge } from '../../components/Layout'
-import { Plus, Layers, ChevronRight, Dumbbell, Copy, Trash2, Check, X } from 'lucide-react'
+import { Plus, Layers, ChevronRight, Dumbbell, Copy, Trash2, Check, X, Search, Tag } from 'lucide-react'
 import { setProgramClients, copyProgram } from '../../lib/assignments'
 
 export default function Programs() {
@@ -18,6 +18,8 @@ export default function Programs() {
     const [deleteConfirm, setDeleteConfirm] = useState(null)
     const [deleting, setDeleting] = useState(false)
     const [duplicating, setDuplicating] = useState(null)
+    const [q, setQ] = useState('')
+    const [cat, setCat] = useState('')   // '' = toutes, '__none' = sans catégorie
 
   useEffect(() => {
         if (!profile?.id) return
@@ -80,6 +82,28 @@ export default function Programs() {
         await fetchPrograms()
   }
 
+  // Catégorie d'un programme (choix libre, les catégories existantes sont proposées)
+  async function setCategory(prog) {
+    const v = window.prompt('Catégorie du programme (ex. Football américain, Basket, Flag…)\nLaisser vide pour retirer la catégorie.' + (categories.length ? '\nExistantes : ' + categories.join(', ') : ''), prog.category || '')
+    if (v === null) return
+    const { error } = await supabase.from('programs').update({ category: v.trim() || null }).eq('id', prog.id)
+    if (error) { alert('Erreur : ' + error.message); return }
+    await fetchPrograms()
+  }
+
+  const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  const categories = [...new Set(programs.map(p => (p.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'))
+  const shown = programs.filter(p => {
+    if (cat === '__none' ? p.category : cat && p.category !== cat) return false
+    if (!q.trim()) return true
+    const hay = norm([p.name, p.category, ...(p.program_assignments || []).map(a => a.client?.name)].join(' '))
+    return norm(q).split(/\s+/).every(w => hay.includes(w))
+  })
+  // Regroupés par catégorie (sans recherche ni filtre), sinon liste simple
+  const groups = (!q.trim() && !cat && categories.length)
+    ? [...categories.map(c => [c, shown.filter(p => p.category === c)]), ['Sans catégorie', shown.filter(p => !p.category)]].filter(([, l]) => l.length)
+    : [[null, shown]]
+
   async function duplicateProgram(prog) {
     setDuplicating(prog.id)
     try {
@@ -103,6 +127,25 @@ export default function Programs() {
                           </button>
           }>
               <div className="p-4 pb-8 space-y-3">
+                {!loading && programs.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'var(--fill)', borderRadius: 12, padding: '9px 12px' }}>
+                      <Search size={16} color="var(--label2)" />
+                      <input data-testid="program-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Rechercher un programme, un client…"
+                        style={{ flex: 1, minWidth: 0, border: 'none', background: 'transparent', outline: 'none', fontSize: 16, color: 'var(--label)' }} />
+                      {q && <button onClick={() => setQ('')} aria-label="Effacer la recherche" style={{ background: 'none', border: 'none', color: 'var(--label2)', cursor: 'pointer', display: 'flex' }}><X size={16} /></button>}
+                    </label>
+                    {categories.length > 0 && (
+                      <div className="scrollbar-hide" data-testid="category-chips" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
+                        {[['', 'Toutes'], ...categories.map(c => [c, c]), ['__none', 'Sans catégorie']].map(([k, l]) => (
+                          <button key={k || 'all'} onClick={() => setCat(k)} aria-pressed={cat === k}
+                            style={{ flexShrink: 0, border: 'none', borderRadius: 999, padding: '6px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer',
+                              background: cat === k ? 'var(--accent)' : 'var(--fill)', color: cat === k ? 'white' : 'var(--label)' }}>{l}</button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
                 {loading ? (
                             [1,2,3].map(i => <div key={i} className="h-24 bg-dark-800 rounded-2xl animate-pulse" />)
                           ) : programs.length === 0 ? (
@@ -114,8 +157,13 @@ export default function Programs() {
                                                       + Créer un programme
                                         </button>
                             </Card>
+                          ) : shown.length === 0 ? (
+                            <p data-testid="no-result" className="text-gray-500 text-sm text-center" style={{ padding: '24px 0' }}>Aucun programme ne correspond.</p>
                           ) : (
-                            programs.map(prog => (
+                            groups.map(([gName, list]) => (
+                            <div key={gName || 'all'} className="space-y-3">
+                            {gName && <p data-testid="category-header" style={{ margin: '10px 2px 0', fontSize: 13, fontWeight: 700, color: 'var(--label2)', textTransform: 'uppercase', letterSpacing: '.05em' }}>{gName} <span style={{ fontWeight: 500 }}>({list.length})</span></p>}
+                            {list.map(prog => (
                                           <div key={prog.id} className="bg-dark-800 border border-contrast/10 rounded-2xl overflow-hidden">
                                                         <button
                                                                           onClick={() => navigate('/coach/programs/' + prog.id)}
@@ -128,6 +176,7 @@ export default function Programs() {
                                                                                                                                       {prog.type === 'block' ? 'Blocs' : 'Simple'}
                                                                                                                                       </Badge>
                                                                                                                 </div>
+                                                                                            {prog.category && <p style={{ margin: '0 0 3px', fontSize: 12, color: 'var(--label2)', display: 'flex', alignItems: 'center', gap: 4 }}><Tag size={11} /> {prog.category}</p>}
                                                                                             <ClientNames list={prog.program_assignments} />
                                                                                                               <div className="flex items-center gap-3 mt-2">
                                                                                                                 {prog.type === 'block' && (
@@ -166,6 +215,11 @@ export default function Programs() {
                                                                                                                         <Copy size={11} />
                                                                                                     {duplicating === prog.id ? 'Copie...' : 'Dupliquer'}
                                                                                                     </button>
+                                                                                                  <button data-testid="set-category"
+                                                                                                                          onClick={(e) => { e.stopPropagation(); setCategory(prog) }}
+                                                                                                                          className="text-gray-400 text-xs font-medium hover:text-label transition-colors px-2 py-1 flex items-center gap-1">
+                                                                                                                        <Tag size={11} /> Catégorie
+                                                                                                    </button>
                                                                                                   <button
                                                                                                                           onClick={(e) => { e.stopPropagation(); setDeleteConfirm(prog) }}
                                                                                                                           className="text-red-400 text-xs font-medium hover:text-red-300 transition-colors px-2 py-1 flex items-center gap-1">
@@ -181,7 +235,9 @@ export default function Programs() {
                                                             </div>
                                                         )}
                                           </div>
-                                        ))
+                                        ))}
+                            </div>
+                            ))
                           )}
               </div>
         

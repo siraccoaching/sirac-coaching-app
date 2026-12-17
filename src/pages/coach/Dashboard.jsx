@@ -4,8 +4,9 @@ import { useAuth, useClients } from '../../lib/hooks'
 import { supabase } from '../../lib/supabase'
 import { useNotifState, enableNotifications } from '../../lib/notify'
 import { PageLayout, Card, Badge, SportIcon } from '../../components/Layout'
+import Avatar from '../../components/Avatar'
 import { CalendarDays } from 'lucide-react'
-import { UserPlus, Bell, BellOff, Activity, CheckCircle, Users, Dumbbell, BookOpen, LayoutTemplate, ChevronRight, Apple } from 'lucide-react'
+import { UserPlus, Bell, BellOff, Activity, CheckCircle, Users, Dumbbell, BookOpen, ChevronRight, Apple } from 'lucide-react'
 import CoachAlerts from './CoachAlerts'
 import { tone } from '../../lib/theme'
 
@@ -166,9 +167,10 @@ export default function CoachDashboard() {
                     style={{ width:'100%', display:'flex', alignItems:'stretch', background:'var(--card)', border:'1px solid rgba(var(--contrast),0.07)', borderRadius:16, overflow:'hidden', cursor:'pointer', textAlign:'left' }}>
                     <div style={{ width:3, background: statusAccent[status], flexShrink:0 }} />
                     <div style={{ display:'flex', alignItems:'center', gap:12, padding:'12px 14px', flex:1 }}>
+                      {client.avatar_url ? <Avatar url={client.avatar_url} name={client.name} size={42} radius={12} /> : (
                       <div style={{ width:42, height:42, background:'rgba(99,102,241,0.1)', borderRadius:12, display:'flex', alignItems:'center', justifyContent:'center', fontSize:20, flexShrink:0 }}>
                         <SportIcon sport={client.sport} />
-                      </div>
+                      </div>)}
                       <div style={{ flex:1, minWidth:0 }}>
                         <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:8 }}>
                           <p style={{ margin:0, fontSize:14, fontWeight:600, color:'var(--label)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{client.name}</p>
@@ -193,7 +195,6 @@ export default function CoachDashboard() {
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8 }}>
             {[
               { icon: <CalendarDays size={18}/>, label: 'Agenda', path: '/coach/calendar', color: '#ff375f' },
-              { icon: <LayoutTemplate size={18}/>, label: 'Templates', path: '/coach/templates', color: '#ec4899' },
               { icon: <Apple size={18}/>, label: 'Nutrition', path: '/coach/nutrition', color: '#22c55e' },
             ].map(tool => (
               <button key={tool.path} onClick={() => navigate(tool.path)}

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import Avatar from '../components/Avatar'
 import { useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/hooks'
@@ -222,7 +223,7 @@ export function CoachMessages() {
     setLoading(true)
     const { data: cls } = await supabase
       .from('profiles')
-      .select('id, name, sport, position')
+      .select('id, name, sport, position, avatar_url')
       .eq('coach_id', profile.id)
       .order('name')
     setClients(cls || [])
@@ -276,10 +277,7 @@ export function CoachMessages() {
             style={{display:'flex', alignItems:'center', gap:12, width:'100%', background:'var(--card)',
               border:'none', borderRadius:12, padding:'12px 16px', marginBottom:8, boxShadow:'var(--card-shadow)',
               color:'var(--label)', cursor:'pointer', textAlign:'left'}}>
-            <div style={{width:40, height:40, borderRadius:20, background:'linear-gradient(135deg,#6366f1,#8b5cf6)', color:'white',
-              display:'flex', alignItems:'center', justifyContent:'center', fontWeight:700, fontSize:16, flexShrink:0}}>
-              {client.name?.[0]?.toUpperCase() || '?'}
-            </div>
+            <Avatar url={client.avatar_url} name={client.name} size={40} />
             <div style={{flex:1, minWidth:0}}>
               <p style={{margin:0, fontWeight:600, fontSize:15}}>{client.name}</p>
               {client.sport && <p style={{margin:0, fontSize:13, color:'var(--label2)'}}>{client.sport}</p>}

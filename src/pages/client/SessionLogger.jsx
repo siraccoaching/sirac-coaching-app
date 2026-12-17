@@ -14,12 +14,59 @@ import { buildMaxes, maxFor, percentToKg } from '../../lib/strength'
 import { cacheGet, cacheSet, isNetworkError, isOffline, queueSession, updateQueued } from '../../lib/offline'
 import { useLive, getDraft, saveDraft, clearDraft, startRest, stopRest, addRest, fmtClock } from '../../lib/liveSession'
 import { exerciseKey } from '../../lib/strength'
+import { loadExerciseList } from '../../lib/exercises'
 
 // « 8 × 100 kg · 8 × 100 kg · 6 × 105 kg » (4 séries max)
 function lastSummary(sets, ex) {
   const u = measureOf(ex).unit || ''
   const parts = sets.slice(0, 4).map(st => [st.reps !== '' && st.reps != null ? st.reps + u : '', st.load ? String(st.load).replace('.', ',') + ' kg' : ''].filter(Boolean).join(' × '))
   return parts.join(' · ') + (sets.length > 4 ? ' …' : '')
+}
+
+// Applique un remplacement : même séries / reps / charge, autre exercice (on garde l'original pour revenir)
+function applySwap(ex, sw) {
+  if (!sw) return ex
+  return { ...ex, _orig: { name: ex.name, exercise_id: ex.exercise_id, exercise: ex.exercise }, name: sw.alt_name, exercise_id: sw.alt_exercise_id || null, exercise: sw.alt || null }
+}
+
+// Feuille « Changer d'exercice »
+function SwapSheet({ ex, onClose, onChoose }) {
+  const [lib, setLib] = useState([])
+  const [q, setQ] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { loadExerciseList().then(setLib).catch(() => {}) }, [])
+  const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  const alts = (ex.alternatives || []).filter(a => a?.name && a.name !== ex.name)
+  const found = q.trim().length >= 2 ? lib.filter(l => norm(l.name).includes(norm(q))).slice(0, 8) : []
+  const pick = async alt => { setBusy(true); await onChoose(ex, alt); setBusy(false) }
+  const item = { display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '11px 12px', border: 'none', borderRadius: 12, background: 'var(--fill)', color: 'var(--label)', fontSize: 15, textAlign: 'left', cursor: 'pointer' }
+  return (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1600, background: 'var(--overlay)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }} onClick={onClose}>
+      <div data-testid="swap-sheet" onClick={e => e.stopPropagation()} style={{ background: 'var(--card)', width: '100%', maxWidth: 480, borderRadius: '20px 20px 0 0', padding: 16, maxHeight: '80vh', overflowY: 'auto' }}>
+        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 4 }}>
+          <h3 style={{ margin: 0, flex: 1, fontSize: 17, fontWeight: 700, color: 'var(--label)' }}>Changer d'exercice</h3>
+          <button onClick={onClose} aria-label="Fermer" style={{ border: 'none', background: 'none', color: 'var(--label2)', cursor: 'pointer' }}><X size={18} /></button>
+        </div>
+        <p style={{ margin: '0 0 12px', fontSize: 13, color: 'var(--label2)' }}>Même séries et répétitions. Ton choix est gardé pour les prochaines séances et visible par ton coach.</p>
+        {ex._orig && <button data-testid="swap-revert" disabled={busy} onClick={() => pick(null)} style={{ ...item, background: 'var(--accent-soft)', color: 'var(--accent-text)', marginBottom: 10 }}>↩️ Revenir à « {ex._orig.name} »</button>}
+        {alts.length > 0 && <>
+          <p style={{ margin: '0 0 6px', fontSize: 12, fontWeight: 700, color: 'var(--label2)', textTransform: 'uppercase', letterSpacing: '.05em' }}>Alternatives prévues par ton coach</p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+            {alts.map(a => <button key={a.name} data-testid="swap-alt" disabled={busy} onClick={() => pick({ name: a.name, exercise_id: a.exercise_id, exercise: lib.find(l => l.id === a.exercise_id) })} style={item}>🔁 {a.name}</button>)}
+          </div>
+        </>}
+        <p style={{ margin: '0 0 6px', fontSize: 12, fontWeight: 700, color: 'var(--label2)', textTransform: 'uppercase', letterSpacing: '.05em' }}>Autre exercice</p>
+        <input data-testid="swap-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Chercher dans la bibliothèque ou écrire un nom…"
+          style={{ width: '100%', boxSizing: 'border-box', border: 'none', borderRadius: 12, background: 'var(--fill)', padding: '11px 12px', fontSize: 16, color: 'var(--label)', marginBottom: 6 }} />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {found.map(l => <button key={l.id} disabled={busy} onClick={() => pick({ name: l.name, exercise: l })} style={item}>{l.name}</button>)}
+          {q.trim().length >= 2 && !found.some(l => norm(l.name) === norm(q)) && (
+            <button data-testid="swap-free" disabled={busy} onClick={() => pick({ name: q.trim() })} style={{ ...item, color: 'var(--accent-text)' }}>➕ Utiliser « {q.trim()} »</button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
 }
 
 const inputStyle = {
@@ -56,6 +103,7 @@ export default function SessionLogger() {
   const [historicalPRs, setHistoricalPRs] = useState({})
   const [sessionPRs, setSessionPRs] = useState([])
   const [demo, setDemo] = useState(null)
+  const [swapEx, setSwapEx] = useState(null)   // exercice à remplacer (feuille « Changer d'exercice »)
   const [offlineMode, setOfflineMode] = useState(false)
   const [localId, setLocalId] = useState(null)
   const [savedOffline, setSavedOffline] = useState(false)
@@ -95,6 +143,17 @@ export default function SessionLogger() {
     } catch { /* hors ligne */ }
     setWeekInfo(wi)
     if (data?.program_exercises && wi) data = { ...data, program_exercises: data.program_exercises.map(ex => applyWeek(ex, wi.week)) }
+    // Remplacements choisis par le joueur (ou son coach) : gardés d'une séance à l'autre
+    if (data?.program_exercises?.length) {
+      let swaps = null
+      if (!isOffline()) {
+        const { data: sw, error: swErr } = await supabase.from('exercise_swaps').select('program_exercise_id, alt_name, alt_exercise_id, alt:exercises(*)')
+          .eq('client_id', profile.id).in('program_exercise_id', data.program_exercises.map(e => e.id))
+        if (!swErr) { swaps = sw || []; cacheSet('swaps:' + sessionId, swaps) }
+      }
+      if (!swaps) swaps = cacheGet('swaps:' + sessionId) || []
+      if (swaps.length) data = { ...data, program_exercises: data.program_exercises.map(ex => applySwap(ex, swaps.find(w => w.program_exercise_id === ex.id))) }
+    }
     setSess(data)
 
     if (data?.program_exercises) {
@@ -208,6 +267,22 @@ export default function SessionLogger() {
       }
       return out
     })
+  }
+
+  // Changer d'exercice : alternative du coach, exercice de la bibliothèque ou retour à l'exercice prévu
+  async function chooseSwap(ex, alt) {
+    const orig = ex._orig || { name: ex.name, exercise_id: ex.exercise_id, exercise: ex.exercise }
+    if (!alt) {
+      const { error } = await supabase.from('exercise_swaps').delete().eq('client_id', profile.id).eq('program_exercise_id', ex.id)
+      if (error) { alert('Erreur : ' + error.message); return }
+      setSess(s => ({ ...s, program_exercises: s.program_exercises.map(e => e.id === ex.id ? { ...e, ...orig, _orig: undefined } : e) }))
+    } else {
+      const row = { client_id: profile.id, program_exercise_id: ex.id, alt_name: alt.name.slice(0, 120), alt_exercise_id: alt.exercise?.id || alt.exercise_id || null, updated_at: new Date().toISOString() }
+      const { error } = await supabase.from('exercise_swaps').upsert(row, { onConflict: 'client_id,program_exercise_id' })
+      if (error) { alert('Erreur : ' + error.message); return }
+      setSess(s => ({ ...s, program_exercises: s.program_exercises.map(e => e.id === ex.id ? applySwap({ ...e, ...orig, _orig: undefined }, { ...row, alt: alt.exercise || null }) : e) }))
+    }
+    haptic(12); setSwapEx(null)
   }
 
   function updateSet(exId, setIdx, field, value) {
@@ -403,7 +478,8 @@ export default function SessionLogger() {
                   </div>
                   {isOpen ? <ChevronUp size={16} className="text-gray-500 flex-shrink-0" /> : <ChevronDown size={16} className="text-gray-500 flex-shrink-0" />}
                 </div>
-                {((ex.video_url || ex.exercise) || ex.rest_seconds > 0 || ex.tempo || ex.rest_text) && (
+                {ex._orig && <p data-testid="swapped-note" style={{ margin: 0, fontSize: 12, color: 'var(--label2)' }}>🔁 Remplace « {ex._orig.name} »</p>}
+                {(
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {(ex.video_url || ex.exercise) && (
                       <span role="button" tabIndex={0} onClick={e => { e.stopPropagation(); setDemo({ ...(ex.exercise || {}), name: ex.exercise?.name || ex.name, video_url: ex.video_url || ex.exercise?.video_url }) }}
@@ -418,6 +494,12 @@ export default function SessionLogger() {
                       </button>
                     )}
                     {ex.tempo && <span className="flex items-center gap-1 text-gray-500 text-xs px-2.5 py-1 rounded-full border border-contrast/10">⏱ Tempo {ex.tempo}</span>}
+                    {!offlineMode && (
+                      <button data-testid="swap-btn" onClick={e => { e.stopPropagation(); setSwapEx(ex) }}
+                        className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-full border border-contrast/10" style={{ color: 'var(--accent-text)' }}>
+                        🔁 {ex._orig ? 'Changer / revenir' : (ex.alternatives?.length ? `Alternatives (${ex.alternatives.length})` : "Changer d'exercice")}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -582,6 +664,7 @@ export default function SessionLogger() {
 
 {focus && <FocusMode uid={profile?.id} rest={restHere} restLeft={live.left} onStartRest={startTimer} exercises={exercises} logs={logs} onUpdateSet={updateSet} onCompleteSet={completeSet} onClose={() => setFocus(false)} onFinish={handleComplete} />}
 {demo && <ExerciseDetailModal exercise={demo} onClose={() => setDemo(null)} />}
+{swapEx && <SwapSheet ex={swapEx} onClose={() => setSwapEx(null)} onChoose={chooseSwap} />}
 
 {showQuitConfirm && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">

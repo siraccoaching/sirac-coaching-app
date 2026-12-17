@@ -25,7 +25,6 @@ const BookSession = lazy(() => import('./pages/client/BookSession'))
 const Progress = lazy(() => import('./pages/client/Progress'))
 const ExerciseLibrary = lazy(() => import('./pages/coach/ExerciseLibrary'))
 const CoachCalendar = lazy(() => import('./pages/coach/CoachCalendar'))
-const ProgramTemplates = lazy(() => import('./pages/coach/ProgramTemplates'))
 const CoachMessages = lazy(() => import('./pages/Messages').then(m => ({ default: m.CoachMessages })))
 const ClientMessages = lazy(() => import('./pages/Messages').then(m => ({ default: m.ClientMessages })))
 const JoinCoach = lazy(() => import('./pages/JoinCoach'))
@@ -102,7 +101,6 @@ export default function App() {
         <Route path="/client/progress" element={<ProtectedRoute requiredRole="client"><Progress /></ProtectedRoute>} />
         <Route path="/coach/exercises" element={<ProtectedRoute requiredRole="coach"><ExerciseLibrary /></ProtectedRoute>} />
         <Route path="/coach/calendar" element={<ProtectedRoute requiredRole="coach"><CoachCalendar /></ProtectedRoute>} />
-        <Route path="/coach/templates" element={<ProtectedRoute requiredRole="coach"><ProgramTemplates /></ProtectedRoute>} />
         <Route path="/coach/messages" element={<ProtectedRoute requiredRole="coach"><CoachMessages /></ProtectedRoute>} />
         <Route path="/coach/messages/:clientId" element={<ProtectedRoute requiredRole="coach"><CoachMessages /></ProtectedRoute>} />
         <Route path="/client/messages" element={<ProtectedRoute requiredRole="client"><ClientMessages /></ProtectedRoute>} />

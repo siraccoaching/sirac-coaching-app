@@ -13,6 +13,7 @@ import ProgramPlanner from '../../components/ProgramPlanner'
 import TestsPanel from '../../components/TestsPanel'
 import LoadPanel from '../../components/LoadPanel'
 import SeasonPanel from '../../components/SeasonPanel'
+import Avatar from '../../components/Avatar'
 
 function ProgressChart({ data, label }) {
   if (!data || data.length < 2) {
@@ -232,6 +233,7 @@ export default function ClientDetail() {
           <button onClick={deleteClient} aria-label="Retirer ce client" style={{...iconBtn, color:'var(--red-text)'}}><Trash2 size={17}/></button>
         </div>
       }>
+      {client.avatar_url && <div style={{display:'flex', justifyContent:'center', paddingTop:12}}><Avatar url={client.avatar_url} name={client.name} size={84} /></div>}
       <div style={{display:'flex', gap:10, padding:'12px 16px'}}>
         <div style={{flex:1, background:'var(--card)', borderRadius:12, padding:'12px 10px', textAlign:'center'}}>
           <p style={{margin:0, fontSize:22, fontWeight:700, color:'var(--accent-text)'}}>{completions.length}</p>
@@ -425,6 +427,7 @@ export default function ClientDetail() {
       {tab === 'calendar' && (
         <div style={{padding:'0 16px'}}>
           <SeasonPanel clientId={id} program={currentProgram} />
+          <SwapList clientId={id} />
           {currentProgram && (
             <div style={{marginBottom:12}}>
               <ProgramPlanner readOnly clientId={id} sessions={[...(currentProgram.program_sessions || [])].sort((a, b) => ((a.program_blocks?.order_index ?? 0) - (b.program_blocks?.order_index ?? 0)) || (a.order_index - b.order_index))} />
@@ -582,3 +585,24 @@ export default function ClientDetail() {
 }
 
 const iconBtn = { width:34, height:34, borderRadius:17, background:'var(--fill)', border:'none', color:'var(--label2)', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center' }
+
+// Exercices remplacés par le joueur (alternatives) : le coach les voit et peut revenir à l'exercice prévu
+function SwapList({ clientId }) {
+  const [rows, setRows] = useState([])
+  const load = () => supabase.from('exercise_swaps').select('program_exercise_id, alt_name, updated_at, ex:program_exercises(name)').eq('client_id', clientId)
+    .order('updated_at', { ascending: false }).then(({ data }) => setRows(data || []))
+  useEffect(() => { load() }, [clientId])
+  if (!rows.length) return null
+  return (
+    <div data-testid="swap-list" className="ios-group" style={{ padding: 14, marginBottom: 12 }}>
+      <p style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 700, color: 'var(--label)' }}>🔁 Exercices remplacés par le joueur</p>
+      {rows.map(r => (
+        <div key={r.program_exercise_id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 0', borderBottom: '0.5px solid var(--separator)', fontSize: 14 }}>
+          <span style={{ flex: 1, minWidth: 0, color: 'var(--label)' }}><span style={{ color: 'var(--label2)' }}>{r.ex?.name || 'Exercice'}</span> → <b>{r.alt_name}</b></span>
+          <button onClick={async () => { await supabase.from('exercise_swaps').delete().eq('client_id', clientId).eq('program_exercise_id', r.program_exercise_id); load() }}
+            style={{ border: 'none', background: 'none', color: 'var(--accent-text)', fontSize: 13, cursor: 'pointer' }}>Annuler</button>
+        </div>
+      ))}
+    </div>
+  )
+}

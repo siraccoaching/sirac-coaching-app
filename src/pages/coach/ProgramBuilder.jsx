@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react'
-import { useNavigate, useParams, useLocation } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../lib/hooks'
 import { PageLayout, Card } from '../../components/Layout'
 import { Plus, Trash2, ChevronDown, ChevronUp, Save, Dumbbell, Clock, Link, BookOpen } from 'lucide-react'
 import { ExercisePicker, ExerciseThumb } from '../../components/ExerciseDemo'
-import { loadExerciseList, linkExercisesByName } from '../../lib/exercises'
+import { loadExerciseList } from '../../lib/exercises'
 import { MEASURES, BLOCK_TYPES, defaultMeasure, parseRest, restLabel } from '../../lib/measure'
 import { loadProgramClients, setProgramClients } from '../../lib/assignments'
 
@@ -13,7 +13,7 @@ let _tmpId = 0
 const tmpId = () => `tmp_${++_tmpId}`
 
 function emptyExercise() {
-  return { _id: tmpId(), exercise_id: null, images: null, name: '', sets: 3, reps: '8', measure: 'reps', load: '', rpe: '', rest: '2 min', notes: '', video_url: '', tempo: '', block_type: '', week_overrides: {}, track_velocity: false }
+  return { _id: tmpId(), exercise_id: null, images: null, name: '', sets: 3, reps: '8', measure: 'reps', load: '', rpe: '', rest: '2 min', notes: '', video_url: '', tempo: '', block_type: '', week_overrides: {}, track_velocity: false, alternatives: [] }
 }
 function emptySession(blockId = null) {
   return { _id: tmpId(), block_id: blockId, name: '', notes: '', exercises: [emptyExercise()] }
@@ -35,11 +35,13 @@ export default function ProgramBuilder() {
   const [openSessions, setOpenSessions] = useState({})
   const [showLibPicker, setShowLibPicker] = useState(false)
   const [libTarget, setLibTarget] = useState(null)
-  const location = useLocation()
+  const [lib, setLib] = useState([])          // bibliothèque : suggestions pour les exercices alternatifs
+  const [cats, setCats] = useState([])        // catégories déjà utilisées par le coach
 
   const [prog, setProg] = useState({
     name: '',
     description: '',
+    category: '',
     type: 'block',
     client_ids: [],
     blocks: [emptyBlock()],
@@ -50,19 +52,9 @@ export default function ProgramBuilder() {
     if (!profile?.id) return
     loadClients()
     if (isEdit) loadProgram()
-    const tpl = location.state?.template
-    if (tpl && !isEdit) {
-      const toEx = ex => ({ _id: tmpId(), exercise_id: ex.exercise_id || null, images: ex.images || null, name: ex.name, sets: ex.sets||3, reps: String(ex.reps||'8'), measure: ex.measure || 'reps', load: '', rpe: '', rest: (ex.rest_seconds || 120) + ' s', notes: ex.notes||'', video_url: ex.video_url||'', tempo: '', block_type: '', week_overrides: {}, track_velocity: false })
-      const toSess = s => ({ _id: tmpId(), name: s.name, notes: '', exercises: (s.exercises||[]).map(toEx) })
-      if (tpl.type === 'block') {
-        const blocks = (tpl.blocks||[]).map(b => ({ _id: tmpId(), name: b.name, duration_weeks: b.duration_weeks||4, description: '', sessions: (b.sessions||[]).map(toSess) }))
-        setProg(p => ({ ...p, name: tpl.name, description: tpl.description||'', type: 'block', blocks }))
-      } else {
-        const simpleSessions = (tpl.sessions||[]).map(toSess)
-        setProg(p => ({ ...p, name: tpl.name, description: tpl.description||'', type: 'simple', simpleSessions }))
-      }
-      loadExerciseList().then(list => setProg(p => linkExercisesByName(p, list))).catch(() => {})
-    }
+    loadExerciseList().then(setLib).catch(() => {})
+    supabase.from('programs').select('category').eq('coach_id', profile.id).not('category', 'is', null)
+      .then(({ data }) => setCats([...new Set((data || []).map(r => r.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'))))
   }, [profile?.id])
 
   async function loadClients() {
@@ -88,7 +80,7 @@ export default function ProgramBuilder() {
       _id: nid(), exercise_id: ex.exercise_id || null, images: ex.exercise?.images || null, name: ex.name, sets: ex.sets_text || String(ex.sets ?? ''), reps: ex.reps, measure: ex.measure || 'reps',
       load: ex.load || '', rpe: ex.rpe_text || (ex.rpe ?? ''), rest: ex.rest_text || (ex.rest_seconds ? ex.rest_seconds + ' s' : ''),
       notes: ex.notes || '', video_url: ex.video_url || '', tempo: ex.tempo || '', block_type: ex.block_type || '',
-      week_overrides: ex.week_overrides || {}, track_velocity: !!ex.track_velocity,
+      week_overrides: ex.week_overrides || {}, track_velocity: !!ex.track_velocity, alternatives: ex.alternatives || [],
     })
     const toSess = sess => ({
       _id: nid(), _dbid: sess.id, name: sess.name, notes: sess.notes || '',
@@ -106,6 +98,7 @@ export default function ProgramBuilder() {
     setProg({
       name: data.name,
       description: data.description || '',
+      category: data.category || '',
       type: data.type,
       client_ids: await loadProgramClients(id),
       blocks: blocks.length > 0 ? blocks : [emptyBlock()],
@@ -170,7 +163,7 @@ export default function ProgramBuilder() {
   function addExerciseFromLib(libEx) {
     if (!libTarget) return
     const { bi, si, isSimple } = libTarget
-    const newEx = { _id: tmpId(), exercise_id: libEx.id, images: libEx.images || null, name: libEx.name, sets: 3, reps: defaultMeasure(libEx) === 'distance' ? '400' : '8', measure: defaultMeasure(libEx), load: '', rpe: '', rest: '2 min', notes: '', video_url: libEx.video_url||'', tempo: '', block_type: '', week_overrides: {}, track_velocity: false }
+    const newEx = { _id: tmpId(), exercise_id: libEx.id, images: libEx.images || null, name: libEx.name, sets: 3, reps: defaultMeasure(libEx) === 'distance' ? '400' : '8', measure: defaultMeasure(libEx), load: '', rpe: '', rest: '2 min', notes: '', video_url: libEx.video_url||'', tempo: '', block_type: '', week_overrides: {}, track_velocity: false, alternatives: [] }
     setProg(p => {
       const sessions = isSimple ? [...p.simpleSessions] : [...p.blocks[bi].sessions]
       const current = sessions[si].exercises.filter(e => e.name.trim())
@@ -220,7 +213,7 @@ export default function ProgramBuilder() {
     if (isEdit) {
       const { error: upErr } = await supabase
         .from('programs')
-        .update({ name: prog.name.trim(), description: prog.description, type: prog.type })
+        .update({ name: prog.name.trim(), description: prog.description, category: prog.category?.trim() || null, type: prog.type })
         .eq('id', id)
       if (upErr) { setError(upErr.message); setSaving(false); return }
 
@@ -255,7 +248,7 @@ export default function ProgramBuilder() {
 
     const { data: progData, error: progErr } = await supabase
       .from('programs')
-      .insert({ name: prog.name.trim(), description: prog.description, type: prog.type, coach_id: profile.id })
+      .insert({ name: prog.name.trim(), description: prog.description, category: prog.category?.trim() || null, type: prog.type, coach_id: profile.id })
       .select().single()
     if (progErr) { setError(progErr.message); setSaving(false); return }
 
@@ -315,6 +308,7 @@ export default function ProgramBuilder() {
             block_type: ex.block_type || null,
             week_overrides: cleanOverrides(ex.week_overrides),
             track_velocity: !!ex.track_velocity,
+            alternatives: (ex.alternatives || []).filter(a => a?.name?.trim()).map(a => ({ name: a.name.trim(), exercise_id: a.exercise_id || lib.find(l => l.name.toLowerCase() === a.name.trim().toLowerCase())?.id || null })),
             video_url: ex.video_url || null,
             order_index: ei,
           }))
@@ -339,6 +333,11 @@ export default function ProgramBuilder() {
           <input value={prog.description} onChange={e => setField('description', e.target.value)}
             placeholder="Description (optionnel)"
             className="w-full bg-dark-900 border border-contrast/10 rounded-xl px-4 py-3 text-label placeholder-gray-600 focus:outline-none focus:border-brand-500 transition-colors text-sm" />
+          <input data-testid="program-category" value={prog.category || ''} onChange={e => setField('category', e.target.value)} list="program-categories"
+            placeholder="Catégorie (ex. Football américain, Basket…) — optionnel"
+            className="w-full bg-dark-900 border border-contrast/10 rounded-xl px-4 py-3 text-label placeholder-gray-600 focus:outline-none focus:border-brand-500 transition-colors text-sm" />
+          <datalist id="program-categories">{cats.map(c => <option key={c} value={c} />)}</datalist>
+          <datalist id="lib-exercises">{lib.map(l => <option key={l.id} value={l.name} />)}</datalist>
 
           <div className="flex gap-2">
             {[['block', 'Blocs (athlètes)'], ['simple', 'Simple (fitness)']].map(([val, label]) => (
@@ -665,6 +664,7 @@ function ExerciseRow({ ex, ei, weeks = 1, weekLabels = {}, onUpdate, onRemove, c
           <input type="checkbox" checked={!!ex.track_velocity} onChange={e => onUpdate('track_velocity', e.target.checked)} /> Vitesse de barre (m/s)
         </label>
       </div>
+      <Alternatives list={ex.alternatives || []} onChange={v => onUpdate('alternatives', v)} />
       {showWeeks && weeks > 1 && (
         <div data-testid="week-progression" style={{ background: 'var(--fill)', borderRadius: 10, padding: 8 }}>
           <p style={{ margin: '0 0 6px', fontSize: 11, color: 'var(--label2)' }}>Laisse vide pour garder la valeur de base. Ex. S1 : 4 × 10 à 65 % · S4 : 3 × 6 à 65 %.</p>
@@ -692,6 +692,27 @@ function ExerciseRow({ ex, ei, weeks = 1, weekLabels = {}, onUpdate, onRemove, c
           placeholder="Lien vidéo YouTube / Vimeo (optionnel)"
           className="flex-1 bg-dark-700 border border-contrast/8 rounded-lg px-2.5 py-1.5 text-label placeholder-gray-600 text-xs focus:outline-none focus:border-brand-500" />
       </div>
+    </div>
+  )
+}
+
+// Exercices alternatifs proposés au joueur (matériel indisponible, gêne…)
+function Alternatives({ list, onChange }) {
+  const [val, setVal] = useState('')
+  const add = () => { const v = val.trim(); if (!v || list.some(a => a.name.toLowerCase() === v.toLowerCase())) return; onChange([...list, { name: v }]); setVal('') }
+  return (
+    <div data-testid="alternatives-editor" style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+      <span style={{ fontSize: 12, color: 'var(--label2)' }}>🔁 Alternatives :</span>
+      {list.map((a, i) => (
+        <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, padding: '3px 8px', borderRadius: 999, background: 'var(--accent-soft)', color: 'var(--accent-text)' }}>
+          {a.name}
+          <button type="button" aria-label={'Retirer ' + a.name} onClick={() => onChange(list.filter((_, j) => j !== i))} style={{ border: 'none', background: 'none', color: 'inherit', cursor: 'pointer', padding: 0, fontSize: 13 }}>×</button>
+        </span>
+      ))}
+      <input value={val} onChange={e => setVal(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add() } }} list="lib-exercises"
+        placeholder="Ajouter une alternative" aria-label="Ajouter un exercice alternatif"
+        className="bg-dark-700 border border-contrast/10 rounded-lg px-2 py-1 text-label text-xs focus:outline-none focus:border-brand-500" style={{ flex: 1, minWidth: 120 }} />
+      {val.trim() && <button type="button" onClick={add} data-testid="add-alternative" style={{ border: 'none', borderRadius: 8, padding: '4px 10px', fontSize: 12, fontWeight: 600, background: 'var(--accent)', color: 'white', cursor: 'pointer' }}>Ajouter</button>}
     </div>
   )
 }
