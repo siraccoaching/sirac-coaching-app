@@ -30,7 +30,15 @@ export function weeklyLoads(completions, weeks = 8, now = new Date()) {
   }
   return out
 }
+// Ratio fiable seulement avec au moins 3 semaines d'historique (une séance chiffrée datant de 21 jours ou plus) :
+// avant, les semaines vides font baisser la moyenne et le ratio monte tout seul (ex. 1re semaine = 4).
+export const ACWR_MIN_DAYS = 21
+export function acwrReady(completions, now = new Date()) {
+  const limit = now.getTime() - ACWR_MIN_DAYS * 86400000
+  return (completions || []).some(c => Number(c.rpe_session) > 0 && Number(c.duration_minutes) > 0 && new Date(c.created_at).getTime() <= limit)
+}
 export function acwr(completions, now = new Date()) {
+  if (!acwrReady(completions, now)) return null
   const w = weeklyLoads(completions, 4, now)
   const acute = w[3].load, chronic = (w[0].load + w[1].load + w[2].load + w[3].load) / 4
   return chronic > 0 ? Math.round((acute / chronic) * 100) / 100 : null

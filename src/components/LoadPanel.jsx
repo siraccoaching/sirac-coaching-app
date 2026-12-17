@@ -6,6 +6,12 @@ import { weeklyLoads, acwr } from '../lib/tests'
 export default function LoadPanel({ clientId }) {
   const [comps, setComps] = useState(null)
   const [checks, setChecks] = useState([])
+  const [rpeEdit, setRpeEdit] = useState({})
+  async function saveRpe(c) {
+    const rpe = Number(rpeEdit[c.id]); if (!(rpe >= 1 && rpe <= 10)) return
+    const { error } = await supabase.rpc('coach_set_session_rpe', { p_completion: c.id, p_rpe: rpe })
+    if (!error) setComps(cs => cs.map(x => x.id === c.id ? { ...x, rpe_session: rpe } : x))
+  }
   useEffect(() => {
     if (!clientId) return
     const since = new Date(Date.now() - 56 * 86400000).toISOString()
@@ -26,6 +32,7 @@ export default function LoadPanel({ clientId }) {
   if (ratio > 1.5) alerts.push(`Ratio aigu/chronique à ${String(ratio).replace(".", ",")} (> 1,5) : risque de blessure accru, allège la semaine.`)
   if (wbNow != null && wbPrev != null && wbNow < wbPrev - 0.8) alerts.push(`Bien-être en baisse (${wbPrev} → ${wbNow} / 5) : à croiser avec la charge.`)
   const lastGps = comps.find(c => c.gps)
+  const noRpe = comps.filter(c => !(Number(c.rpe_session) > 0))
 
   return (
     <div data-testid="load-panel">
@@ -35,6 +42,23 @@ export default function LoadPanel({ clientId }) {
         <Stat label="Ratio A/C" value={ratio == null ? '—' : String(ratio).replace('.', ',')} color={zone?.[1]} testid="acwr" />
         <Stat label="Bien-être" value={wbNow == null ? '—' : String(wbNow).replace('.', ',')} unit={wbNow == null ? '' : '/ 5'} />
       </div>
+      {ratio == null && <p data-testid="acwr-wait" style={{ margin: '0 0 10px', padding: '8px 12px', borderRadius: 10, background: 'var(--fill)', color: 'var(--label2)', fontSize: 13 }}>Ratio A/C disponible après 3 semaines d’entraînement avec RPE (il compare la semaine en cours aux 4 dernières).</p>}
+      {noRpe.length > 0 && (
+        <div data-testid="no-rpe" className="ios-group" style={{ padding: 14, marginBottom: 10, background: 'rgba(255,149,0,0.10)' }}>
+          <p style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 600, color: 'var(--orange-text)' }}>{noRpe.length} séance{noRpe.length > 1 ? 's' : ''} sans RPE : non comptée{noRpe.length > 1 ? 's' : ''} dans la charge. Demande au joueur sa difficulté (1-10) et note-la ici.</p>
+          {noRpe.map(c => (
+            <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', fontSize: 13, color: 'var(--label)' }}>
+              <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{new Date(c.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} · {c.program_sessions?.name || 'Séance'}{c.duration_minutes ? ` · ${c.duration_minutes} min` : ''}</span>
+              <select aria-label="RPE de la séance" data-testid="rpe-select" value={rpeEdit[c.id] || ''} onChange={e => setRpeEdit(v => ({ ...v, [c.id]: e.target.value }))}
+                style={{ background: 'var(--fill)', border: 'none', borderRadius: 8, padding: '6px 8px', fontSize: 14, color: 'var(--label)' }}>
+                <option value="">RPE</option>{[1,2,3,4,5,6,7,8,9,10].map(n => <option key={n} value={n}>{n}</option>)}
+              </select>
+              <button data-testid="rpe-save" onClick={() => saveRpe(c)} disabled={!rpeEdit[c.id]}
+                style={{ border: 'none', borderRadius: 8, padding: '6px 10px', fontSize: 13, fontWeight: 600, background: rpeEdit[c.id] ? 'var(--accent)' : 'var(--fill2)', color: rpeEdit[c.id] ? 'white' : 'var(--label3)', cursor: 'pointer' }}>OK</button>
+            </div>
+          ))}
+        </div>
+      )}
       {zone && <p style={{ margin: '0 0 10px', padding: '8px 12px', borderRadius: 10, background: zone[2], color: zone[1], fontSize: 13, fontWeight: 600 }}>{zone[0]} · zone idéale 0,8 – 1,3</p>}
 
       <div className="ios-group" style={{ padding: 14, marginBottom: 10 }}>

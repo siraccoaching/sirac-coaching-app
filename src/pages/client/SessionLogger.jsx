@@ -373,6 +373,14 @@ export default function SessionLogger() {
     navigate('/client/program', { replace: true })
   }
 
+  // « Passer » : on garde quand même la durée et le ressenti (sans RPE, la charge n'est pas comptée)
+  async function skipRPE() {
+    const rating = { duration_minutes: Number(duration) || null, ...(rpeFeeling ? { session_rating: { feeling: rpeFeeling } } : {}) }
+    if (localId) updateQueued(localId, { rating })
+    else if (completionId) await supabase.from('session_completions').update(rating).eq('id', completionId)
+    navigate('/client/program', { replace: true })
+  }
+
   function getYoutubeEmbedUrl(url) {
     if (!url) return null
     const match = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([a-zA-Z0-9_-]{11})/)
@@ -653,11 +661,12 @@ export default function SessionLogger() {
                 border:'none', borderRadius:14, color:'white', fontSize:16, fontWeight:700, cursor:'pointer'}}>
               Enregistrer et terminer
             </button>
-            <button onClick={() => navigate('/client/program', { replace: true })}
+            <button onClick={skipRPE}
               style={{width:'100%', marginTop:10, padding:'10px 0', background:'transparent', border:'none',
                 color:'var(--label3)', fontSize:13, cursor:'pointer'}}>
               Passer
             </button>
+            <p style={{margin:'2px 0 0', fontSize:11, color:'var(--label3)', textAlign:'center'}}>Sans RPE, la séance ne compte pas dans ta charge d’entraînement.</p>
           </div>
         </div>
       )}
