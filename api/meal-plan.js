@@ -138,6 +138,8 @@ export default async function handler(req, res) {
   const { data: profile } = await admin.from('profiles').select('id, role, coach_id, weight, height, sex, birth_date, goals').eq('id', targetId).single()
   if (!profile || profile.role !== 'client') return res.status(403).json({ error: 'Client introuvable.' })
   if (me.role === 'coach' && profile.coach_id !== user.id) return res.status(403).json({ error: "Ce client n'est pas rattaché à ton compte." })
+  // Réservé aux clients suivis par un coach (évite qu'un compte créé seul consomme des crédits IA)
+  if (!profile.coach_id) return res.status(403).json({ error: 'Le plan repas IA est réservé aux clients suivis par un coach.' })
 
   // Limite d'usage (coût de l'IA)
   const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
